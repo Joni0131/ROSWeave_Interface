@@ -24,7 +24,7 @@ def generate_launch_description():
     # 2. Launch Nav2 Bringup
     nav2_bringup_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
-            get_package_share_directory('nav2_bringup'), '/bringup_launch.py'
+            get_package_share_directory('nav2_bringup'), '/launch/bringup_launch.py'
         ]),
         launch_arguments={
             'map': LaunchConfiguration('map'),
