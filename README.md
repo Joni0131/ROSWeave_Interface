@@ -46,8 +46,10 @@ To run a full Nav2 navigation demo:
    ```bash
    sudo DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY ./startup.sh -m demo
    ```
-2. Once RViz and Gazebo are open, use the **"2D Pose Estimate"** button in RViz to tell Nav2 where the robot is on the map.
-3. Use the **"Nav2 Goal"** button in RViz to click a destination on the map. The robot will plan a path and move to the target.
+2. The demo publishes a default AMCL initial pose at `(0, 0)` in the map frame. Replace it with the **2D Pose Estimate** tool if the simulated robot has moved or is at another location.
+3. Wait until the local costmap becomes active and verify the transform chain `map -> odom -> base_link`.
+4. Use **Nav2 Goal** to click a destination on the map. Click to set the position, then drag to set the final heading.
+5. Set RViz **Fixed Frame** to `map`, and enable **Map**, **RobotModel**, **LaserScan**, and **TF** if the display is incomplete.
 
 ## Simulation smoke test
 
