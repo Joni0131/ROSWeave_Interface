@@ -47,6 +47,7 @@ def generate_launch_description():
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+            '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
             # The DiffDrive plugin publishes odom->base_link and the wheel
             # joints on Gazebo's /tf; Nav2 needs them in the ROS graph.
             '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
@@ -57,8 +58,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'model',
-            default_value='/root/nav2_ws/urdf_modle/simple_car.sdf',
-            description='Absolute path to the SDF Xacro model',
+            default_value='/root/nav2_ws/urdf_modle/simple_car.xacro',
+            description='Absolute path to the Xacro model',
         ),
         DeclareLaunchArgument(
             'generated_model',

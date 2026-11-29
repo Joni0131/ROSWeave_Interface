@@ -56,6 +56,33 @@
             <origin xyz="0 0 ${-base_height/2 - ground_clearance}" rpy="0 0 0" />
         </joint>
 
+        <!-- Laser Scanner -->
+        <link name="${prefix}laser_link">
+            <pose relative_to="${prefix}base_link" xyz="0 0 ${base_height/2}" rpy="0 0 0" />
+            <visual>
+                <geometry>
+                    <cylinder radius="0.05" length="0.05" />
+                </geometry>
+                <material name="Black">
+                    <color rgba="0.1 0.1 0.1 1.0" />
+                </material>
+            </visual>
+            <collision>
+                <geometry>
+                    <cylinder radius="0.05" length="0.05" />
+                </geometry>
+            </collision>
+            <inertial>
+                <mass value="0.1" />
+                <inertia ixx="0.00001" ixy="0.0" ixz="0.0" iyy="0.00001" iyz="0.0" izz="0.00001" />
+            </inertial>
+        </link>
+        <joint name="${prefix}laser_joint" type="fixed">
+            <parent link="${prefix}base_link" />
+            <child link="${prefix}laser_link" />
+            <origin xyz="0 0 ${base_height/2}" rpy="0 0 0" />
+        </joint>
+
         <!-- helper macro to add a wheel (visual + collision + inertial) -->
         <xacro:macro name="wheel_link" params="name">
             <link name="${name}">

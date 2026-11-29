@@ -25,7 +25,7 @@ Usage: $0 [options]
   -v PATH       Local ROS workspace (default: <script dir>/nav2_ws)
   -d PATH       Host temporary directory (default: /tmp)
   -b PATH       Container build context (default: <script dir>/mycontainer)
-  -m MODE       preview, sim, or agent (default: preview)
+  -m MODE       preview, sim, agent, or demo (default: preview)
 EOF
 }
 
@@ -51,8 +51,8 @@ command -v podman >/dev/null 2>&1 || { echo "podman is required" >&2; exit 1; }
 [[ -f "$dockerfile_path/Dockerfile" ]] || { echo "Dockerfile not found: $dockerfile_path/Dockerfile" >&2; exit 1; }
 [[ "$agent_port" =~ ^[0-9]+$ ]] || { echo "Port must be numeric: $agent_port" >&2; exit 2; }
 case "$mode" in
-    preview|sim|agent) ;;
-    *) echo "Mode must be preview, sim, or agent" >&2; exit 2 ;;
+    preview|sim|agent|demo) ;;
+    *) echo "Mode must be preview, sim, agent, or demo" >&2; exit 2 ;;
 esac
 
 image="$image_name:$tag_name"
@@ -103,6 +103,8 @@ fi
 launch_file="preview_launch.py"
 if [[ "$mode" == "sim" ]]; then
     launch_file="simulation_launch.py"
+elif [[ "$mode" == "demo" ]]; then
+    launch_file="nav2_demo_launch.py"
 fi
 
 exec_args=()
