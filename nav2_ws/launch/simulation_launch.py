@@ -47,7 +47,7 @@ def generate_launch_description():
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
-            '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+            '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan]',
             # The DiffDrive plugin publishes odom->base_link and the wheel
             # joints on Gazebo's /tf; Nav2 needs them in the ROS graph.
             '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
