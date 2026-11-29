@@ -40,6 +40,11 @@ def generate_launch_description():
         ],
         output='screen',
     )
+    odom_tf_publisher = ExecuteProcess(
+        cmd=['python3', '/root/nav2_ws/odom_tf_publisher.py'],
+        output='screen',
+    )
+
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
@@ -68,6 +73,7 @@ def generate_launch_description():
         ),
         gazebo,
         bridge,
+        odom_tf_publisher,
         RegisterEventHandler(
             OnProcessExit(
                 target_action=generate_model,
