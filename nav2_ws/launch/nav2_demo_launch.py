@@ -5,10 +5,12 @@ from launch.substitutions import LaunchConfiguration
 from ament_index_python.packages import get_package_share_directory
 import os
 
+
 def generate_launch_description():
     # Paths
     demo_dir = os.path.dirname(os.path.realpath(__file__))
     sim_launch_path = os.path.join(demo_dir, 'simulation_launch.py')
+    preview_launch_path = os.path.join(demo_dir, 'preview_launch.py')
     map_path = os.path.join(demo_dir, '../maps/map.yaml')
     
     # Arguments
@@ -21,7 +23,17 @@ def generate_launch_description():
         launch_arguments={'model': LaunchConfiguration('model')}.items()
     )
 
-    # 2. Launch Nav2 Bringup
+    # 2. Launch RViz Preview
+    preview_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(preview_launch_path),
+        launch_arguments={
+            'model': LaunchConfiguration('model'),
+            'gui': 'false',
+            'rvizconfig': '/root/nav2_ws/launch/robot_preview.rviz',
+        }.items()
+    )
+
+    # 3. Launch Nav2 Bringup
     nav2_bringup_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
             get_package_share_directory('nav2_bringup'), '/launch/bringup_launch.py'
@@ -36,5 +48,6 @@ def generate_launch_description():
         model_arg,
         map_arg,
         sim_launch,
+        preview_launch,
         nav2_bringup_launch
     ])
