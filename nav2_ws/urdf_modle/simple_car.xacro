@@ -39,6 +39,9 @@
         <xacro:property name="y_right" value="${-track_width/2}" />
         <xacro:property name="z_wheel" value="${-base_height/2 + wheel_radius - ground_clearance}" />
 
+        <!-- Virtual footprint link: root link for navigation, with no inertia. -->
+        <link name="${prefix}base_footprint" />
+
         <!-- base/chassis -->
         <link name="${prefix}base_link">
             <visual>
@@ -80,15 +83,6 @@
             <parent link="${prefix}base_link" />
             <child link="${prefix}laser_link" />
             <origin xyz="0 0 ${base_height/2}" rpy="0 0 0" />
-        </joint>
-
-        <!-- Virtual footprint link -->
-        <link name="${prefix}base_footprint" />
-
-        <joint name="${prefix}base_footprint_joint" type="fixed">
-            <parent link="${prefix}base_link" />
-            <child link="${prefix}base_footprint" />
-            <origin xyz="0 0 ${-base_height/2 - ground_clearance}" rpy="0 0 0" />
         </joint>
 
         <!-- helper macro to add a wheel -->
@@ -179,18 +173,20 @@
             <axis xyz="0 1 0" />
         </joint>
 
-        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
-            <left_joint>front_left_wheel_joint</left_joint>
-            <right_joint>front_right_wheel_joint</right_joint>
-            <wheel_separation>0.145</wheel_separation>
-            <wheel_radius>0.03</wheel_radius>
-            <topic>/cmd_vel</topic>
-            <odom_topic>/odom</odom_topic>
-            <frame_id>odom</frame_id>
-            <child_frame_id>base_link</child_frame_id>
-            <publish_odom_tf>true</publish_odom_tf>
-            <publish_wheel_tf>true</publish_wheel_tf>
-        </plugin>
+        <gazebo>
+            <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+                <left_joint>rear_left_wheel_joint</left_joint>
+                <right_joint>rear_right_wheel_joint</right_joint>
+                <wheel_separation>0.145</wheel_separation>
+                <wheel_radius>0.03</wheel_radius>
+                <topic>/cmd_vel</topic>
+                <odom_topic>/odom</odom_topic>
+                <frame_id>odom</frame_id>
+                <child_frame_id>base_link</child_frame_id>
+                <publish_odom_tf>true</publish_odom_tf>
+                <publish_wheel_tf>true</publish_wheel_tf>
+            </plugin>
+        </gazebo>
 
         <gazebo reference="${prefix}laser_link">
             <sensor name="${prefix}gpu_lidar" type="gpu_lidar">
@@ -198,7 +194,6 @@
                 <update_rate>10</update_rate>
                 <visualize>true</visualize>
                 <topic>/scan</topic>
-                <gz_frame_id>${prefix}laser_link</gz_frame_id>
                 <lidar>
                     <scan>
                         <horizontal>
@@ -227,6 +222,13 @@
                 </lidar>
             </sensor>
         </gazebo>
+
+        <!-- Link the inertial-free footprint root to the chassis base_link -->
+        <joint name="${prefix}base_footprint_joint" type="fixed">
+            <parent link="${prefix}base_footprint" />
+            <child link="${prefix}base_link" />
+            <origin xyz="0 0 ${base_height/2 + ground_clearance}" rpy="0 0 0" />
+        </joint>
 
     </xacro:macro>
 
