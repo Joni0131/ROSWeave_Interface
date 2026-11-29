@@ -1,2 +1,4 @@
 local_wsd/*
 nav2_ws/venv/*
+__pycache__/
+*.py[cod]
