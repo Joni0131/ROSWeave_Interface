@@ -32,13 +32,18 @@ RUN if [ "${ROS_DISTRO}" = "rolling" ]; then \
         git clone https://github.com/ros-planning/navigation2.git --branch ${VERSION_TAG} ./src/navigation2; \
     fi
 
-RUN rm /etc/ros/rosdep/sources.list.d/20-default.list && rosdep init
+RUN rm -f /etc/ros/rosdep/sources.list.d/20-default.list && rosdep init
 RUN apt update && apt upgrade -y \
     && rosdep update \
     && rosdep install -y --ignore-src --from-paths src -r --skip-keys "slam_toolbox turtlebot3_gazebo"
 
 # Get Gazebo Simulator
-RUN apt install cppzmq-dev ros-${ROS_DISTRO}-ros-gz -y --no-install-recommends --no-install-suggests || true
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    cppzmq-dev \
+    ros-${ROS_DISTRO}-ros-gz \
+    ros-${ROS_DISTRO}-ros-gz-bridge \
+    ros-${ROS_DISTRO}-ros-gz-sim
 
 # install getting started tools
 
@@ -48,8 +53,7 @@ RUN apt install -y --no-install-recommends --no-install-suggests --allow-unauthe
     ros-${ROS_DISTRO}-turtlebot3-gazebo \
     ros-${ROS_DISTRO}-xacro \
     ros-${ROS_DISTRO}-joint-state-publisher-gui \
-    ros-${ROS_DISTRO}-sdformat-urdf \
-    ros-${ROS_DISTRO}-ros-gz
+    ros-${ROS_DISTRO}-sdformat-urdf
 
 # Add microros
 RUN git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro_ros_msgs ./src/micro_ros_msgs

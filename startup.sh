@@ -1,120 +1,115 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-#set -x
+set -euo pipefail
 
-# this script is for convenience, and to avoid mistakes.
-
-# default values
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 force_rebuild=false
 image_name="ros_weave"
 tag_name="latest"
-p_out=9999
+agent_port=9999
 transport_layer="udp4"
-local_workspace="./nav2_ws"
+local_workspace="$script_dir/nav2_ws"
 temp_path="/tmp"
-dockerfile_path="./mycontainer"
+dockerfile_path="$script_dir/mycontainer"
+mode="preview"
 
-# parse command line arguments
-while getopts ":h:f:i:t:p:l:v:d:b:" opt; do
-  case $opt in
-    h)
-    echo "Usage: $0 [-h] [-p path_to_output]"
-    echo "  -h: Show this help message"
-    echo "  -f: force rebuild of the image"
-    echo "  -i: image name (default: ROSweave)"
-    echo "  -t: tag name (default: latest)"
-    echo "  -p: port for micro-ROS agent (default: 9999)"
-    echo "  -l: transport layer protocol (default: udp4)"
-    echo "  -v: local workspace path (default: ./nav2_ws)"
-    echo "  -d: path to default necessary temp files (default: /tmp)"
-    echo "  -b: path to dockerfile (default: ./mycontainer"
-    exit 0
-    ;;
-    f) force_rebuild=true
-    ;;
-    i) image_name="$OPTARG"
-    ;;
-    t) tag_name="$OPTARG"
-    ;;
-    p) p_out="$OPTARG"
-    ;;
-    l) transport_layer="$OPTARG"
-    ;;
-    v) local_workspace="$OPTARG"
-    ;;
-    d) temp_path="$OPTARG"
-    ;;
-    b) dockerfile_path="$OPTARG"
-    ;;
-    \?) echo "Invalid option -$OPTARG" >&2
-    exit 1
-    ;;
-  esac
+usage() {
+    cat <<EOF
+Usage: $0 [options]
+  -h            Show this help message
+  -f            Force rebuilding the image
+  -i IMAGE      Image name (default: ros_weave)
+  -t TAG        Image tag (default: latest)
+  -p PORT       micro-ROS agent port (default: 9999)
+  -l TRANSPORT  micro-ROS transport (default: udp4)
+  -v PATH       Local ROS workspace (default: <script dir>/nav2_ws)
+  -d PATH       Host temporary directory (default: /tmp)
+  -b PATH       Container build context (default: <script dir>/mycontainer)
+  -m MODE       preview, sim, or agent (default: preview)
+EOF
+}
+
+while getopts ":hfi:t:p:l:v:d:b:m:" opt; do
+    case "$opt" in
+        h) usage; exit 0 ;;
+        f) force_rebuild=true ;;
+        i) image_name="$OPTARG" ;;
+        t) tag_name="$OPTARG" ;;
+        p) agent_port="$OPTARG" ;;
+        l) transport_layer="$OPTARG" ;;
+        v) local_workspace="$OPTARG" ;;
+        d) temp_path="$OPTARG" ;;
+        b) dockerfile_path="$OPTARG" ;;
+        m) mode="$OPTARG" ;;
+        :) echo "Option -$OPTARG requires an argument" >&2; usage >&2; exit 2 ;;
+        \?) echo "Invalid option: -$OPTARG" >&2; usage >&2; exit 2 ;;
+    esac
 done
 
-# stop all running containers using the specified image
-running_containers=$(podman ps -q --filter ancestor="$image_name:$tag_name")
-if [ -n "$running_containers" ]; then
-    echo "Stopping running containers using image $image_name:$tag_name..."
-    podman stop $running_containers
+command -v podman >/dev/null 2>&1 || { echo "podman is required" >&2; exit 1; }
+[[ -d "$local_workspace" ]] || { echo "Workspace not found: $local_workspace" >&2; exit 1; }
+[[ -f "$dockerfile_path/Dockerfile" ]] || { echo "Dockerfile not found: $dockerfile_path/Dockerfile" >&2; exit 1; }
+[[ "$agent_port" =~ ^[0-9]+$ ]] || { echo "Port must be numeric: $agent_port" >&2; exit 2; }
+case "$mode" in
+    preview|sim|agent) ;;
+    *) echo "Mode must be preview, sim, or agent" >&2; exit 2 ;;
+esac
+
+image="$image_name:$tag_name"
+running_containers="$(podman ps -q --filter "ancestor=$image")"
+if [[ -n "$running_containers" ]]; then
+    echo "Stopping existing containers using $image"
+    podman stop $running_containers >/dev/null
 fi
 
-# check if the tagged image already exists
-image_exists=$(podman images -q "$image_name:$tag_name")
-
-echo "force_rebuild: $force_rebuild"
-
-# if the image exists and force_rebuild is true, remove the existing image
-if [ "$force_rebuild" = true ] && [ -n "$image_exists" ]; then
-    echo "Force rebuild is set or image $image_name:$tag_name already exists."
-    echo "Removing existing image..."
-    podman rmi "$image_name:$tag_name"
+if [[ "$force_rebuild" == true ]] && podman image exists "$image"; then
+    podman rmi "$image"
+fi
+if ! podman image exists "$image"; then
+    echo "Building $image"
+    podman build -t "$image" -f "$dockerfile_path/Dockerfile" "$dockerfile_path"
 fi
 
-# possible build the image
-if [ -z "$image_exists" ] || [ "$force_rebuild" = true ]; then
-    echo "Building image $image_name:$tag_name..."
-    podman build -t "$image_name:$tag_name" -f "$dockerfile_path/Dockerfile" "$dockerfile_path"
+mkdir -p "$temp_path/.gazebo"
+run_args=(
+    run --detach --rm --net=host
+    --volume "$local_workspace:/root/nav2_ws:rw"
+    --volume "$temp_path/.gazebo:/root/.gazebo:rw"
+    --device /dev/dri
+    --shm-size=1g
+)
+
+if [[ "$mode" != "agent" ]]; then
+    [[ -n "${DISPLAY:-}" ]] || { echo "DISPLAY must be set for $mode mode" >&2; exit 1; }
+    [[ -d "$temp_path/.X11-unix" ]] || { echo "$temp_path/.X11-unix is not available" >&2; exit 1; }
+    run_args+=(--env "DISPLAY=$DISPLAY" --volume "$temp_path/.X11-unix:/tmp/.X11-unix:rw")
+    if [[ -n "${XAUTHORITY:-}" && -f "$XAUTHORITY" ]]; then
+        run_args+=(--volume "$XAUTHORITY:/root/.Xauthority:ro" --env XAUTHORITY=/root/.Xauthority)
+    fi
 fi
 
-# check if the the gazebo temp path exists, if not create it
-if [ ! -d "$temp_path/.gazebo" ]; then
-    echo "Creating directory $temp_path/.gazebo"
-    mkdir -p "$temp_path/.gazebo"
+container_id="$(podman "${run_args[@]}" "$image" "$transport_layer" -p "$agent_port")"
+cleanup() {
+    podman stop "$container_id" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT INT TERM
+echo "micro-ROS agent container started: $container_id"
+
+if [[ "$mode" == "agent" ]]; then
+    podman logs --follow "$container_id"
+    exit 0
 fi
 
-# check if the the X11 temp path exists, if not create it
-if [ ! -d "$temp_path/.X11-unix" ]; then
-    echo "Creating directory $temp_path/.X11-unix"
-    mkdir -p "$temp_path/.X11-unix"
+launch_file="preview_launch.py"
+if [[ "$mode" == "sim" ]]; then
+    launch_file="simulation_launch.py"
 fi
 
-# run the container with the specified parameters and save the container name
-container_name=$(podman run -it -d --rm --net=host --privileged \
-    -v "$local_workspace":/root/nav2_ws \
-    -v "${XAUTHORITY}:/root/.Xauthority" \
-    --env="DISPLAY=$DISPLAY" \
-    -v "$temp_path/.gazebo/:/root/.gazebo/" \
-    -v "$temp_path/.X11-unix:/tmp/.X11-unix:rw" \
-    --shm-size=1000mb \
-    "localhost/$image_name:$tag_name" \
-    "${transport_layer}" -p $p_out)
-
-echo "Container started with name: $container_name"
-
-# in the same container start the nav2 example
-# Default to launch rviz
-mystartupcommand_xacro="source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && \
-    python3 -m venv /root/nav2_ws/venv && \
-    source /root/nav2_ws/venv/bin/activate && \
-    pip install -r /root/nav2_ws/requirements.txt && \
-    python3 /root/nav2_ws/launch/preview_launch.py --file_format xacro"
-
-# command to convert from xacro to sdf
-mystartupcommand_sdf="source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && \
-    python3 -m venv /root/nav2_ws/venv && \
-    source /root/nav2_ws/venv/bin/activate && \
-    pip install -r /root/nav2_ws/requirements.txt && \
-    python3 /root/nav2_ws/launch/preview_launch.py --file_format sdf"
-
-podman exec -it "$container_name" bash -c "$mystartupcommand_sdf"
+exec_args=()
+if [[ -t 0 && -t 1 ]]; then
+    exec_args+=(--interactive --tty)
+fi
+# Do not use exec here: the EXIT trap must still run so the detached agent
+# container is stopped when the launch process ends.
+podman exec "${exec_args[@]}" "$container_id" bash -lc \
+    "source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && ros2 launch /root/nav2_ws/launch/$launch_file"

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler, TimerAction
+from launch.event_handlers import OnProcessExit
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    model = LaunchConfiguration('model')
+    generated_model = LaunchConfiguration('generated_model')
+
+    generate_model = ExecuteProcess(
+        cmd=['xacro', model, '-o', generated_model],
+        output='screen',
+    )
+    gazebo = ExecuteProcess(
+        cmd=[
+            'ros2',
+            'launch',
+            'ros_gz_sim',
+            'gz_sim.launch.py',
+            'gz_args:=-r empty.sdf',
+        ],
+        output='screen',
+    )
+    spawn_robot = ExecuteProcess(
+        cmd=[
+            'ros2',
+            'run',
+            'ros_gz_sim',
+            'create',
+            '-file',
+            generated_model,
+            '-name',
+            'simple_pickup',
+            '-z',
+            '0.055',
+        ],
+        output='screen',
+    )
+    bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        arguments=[
+            '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+            '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
+            '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+            # The DiffDrive plugin publishes odom->base_link and the wheel
+            # joints on Gazebo's /tf; Nav2 needs them in the ROS graph.
+            '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+        ],
+        output='screen',
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            'model',
+            default_value='/root/nav2_ws/urdf_modle/simple_car.sdf',
+            description='Absolute path to the SDF Xacro model',
+        ),
+        DeclareLaunchArgument(
+            'generated_model',
+            default_value='/tmp/simple_car.generated.sdf',
+            description='Path for the expanded SDF model',
+        ),
+        gazebo,
+        bridge,
+        RegisterEventHandler(
+            OnProcessExit(
+                target_action=generate_model,
+                on_exit=[TimerAction(period=3.0, actions=[spawn_robot])],
+            )
+        ),
+        generate_model,
+    ])

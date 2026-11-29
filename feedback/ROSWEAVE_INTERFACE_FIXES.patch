@@ -1,0 +1,400 @@
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000..526c8a3
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1 @@
++*.sh text eol=lf
+\ No newline at end of file
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..7a01b49
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,53 @@
++# ROSWeave Interface
++
++Companion ROS 2 Jazzy environment for [ROSWeave](https://github.com/Joni0131/ROSWeave). It builds a Podman image containing the micro-ROS agent, the project interfaces, RViz, and Gazebo Harmonic integration.
++
++## Requirements
++
++- Linux host with Podman
++- X11 display access for `preview` and `sim` modes
++- An ESP32 running ROSWeave for hardware use
++
++Allow the root user in the container to reach the current X server when required by your distribution:
++
++```bash
++xhost +si:localuser:root
++```
++
++## Run
++
++The script resolves its files relative to its own location, so it can be invoked from any directory.
++
++```bash
++./startup.sh -m preview
++./startup.sh -m sim
++./startup.sh -m agent
++```
++
++- `preview` starts the micro-ROS agent, robot state publishers, and RViz.
++- `sim` starts the agent, Gazebo, the simulated car, and bridges `/clock`, `/cmd_vel`, and `/odom`.
++- `agent` starts only the micro-ROS agent and follows its logs.
++
++Force an image rebuild after changing the Dockerfile:
++
++```bash
++./startup.sh -f -m sim
++```
++
++The agent listens on UDP port `9999` by default. Override it with `-p PORT` or inspect every option with `./startup.sh -h`.
++
++## Simulation smoke test
++
++With simulation running, publish a forward velocity from another shell in the container:
++
++```bash
++podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest) bash -lc \
++  'source /opt/ros/jazzy/setup.bash && ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}}"'
++```
++
++Confirm odometry is bridged:
++
++```bash
++podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest) bash -lc \
++  'source /opt/ros/jazzy/setup.bash && ros2 topic echo /odom --once'
++```
+\ No newline at end of file
+diff --git a/mycontainer/Dockerfile b/mycontainer/Dockerfile
+index a0caa1c..2fc0000 100644
+--- a/mycontainer/Dockerfile
++++ b/mycontainer/Dockerfile
+@@ -32,13 +32,18 @@ RUN if [ "${ROS_DISTRO}" = "rolling" ]; then \
+         git clone https://github.com/ros-planning/navigation2.git --branch ${VERSION_TAG} ./src/navigation2; \
+     fi
+ 
+-RUN rm /etc/ros/rosdep/sources.list.d/20-default.list && rosdep init
++RUN rm -f /etc/ros/rosdep/sources.list.d/20-default.list && rosdep init
+ RUN apt update && apt upgrade -y \
+     && rosdep update \
+     && rosdep install -y --ignore-src --from-paths src -r --skip-keys "slam_toolbox turtlebot3_gazebo"
+ 
+ # Get Gazebo Simulator
+-RUN apt install cppzmq-dev ros-${ROS_DISTRO}-ros-gz -y --no-install-recommends --no-install-suggests || true
++RUN apt-get update \
++    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
++    cppzmq-dev \
++    ros-${ROS_DISTRO}-ros-gz \
++    ros-${ROS_DISTRO}-ros-gz-bridge \
++    ros-${ROS_DISTRO}-ros-gz-sim
+ 
+ # install getting started tools
+ 
+@@ -48,8 +53,7 @@ RUN apt install -y --no-install-recommends --no-install-suggests --allow-unauthe
+     ros-${ROS_DISTRO}-turtlebot3-gazebo \
+     ros-${ROS_DISTRO}-xacro \
+     ros-${ROS_DISTRO}-joint-state-publisher-gui \
+-    ros-${ROS_DISTRO}-sdformat-urdf \
+-    ros-${ROS_DISTRO}-ros-gz
++    ros-${ROS_DISTRO}-sdformat-urdf
+ 
+ # Add microros
+ RUN git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro_ros_msgs ./src/micro_ros_msgs
+diff --git a/nav2_ws/launch/preview_launch.py b/nav2_ws/launch/preview_launch.py
+index 9c9089a..3e4fe37 100755
+--- a/nav2_ws/launch/preview_launch.py
++++ b/nav2_ws/launch/preview_launch.py
+@@ -1,81 +1,63 @@
+ #!/usr/bin/env python3
+-"""
+-Launch file to preview `simple_car.xacro`:
+-- runs xacro to generate the robot_description
+-- starts robot_state_publisher with the generated URDF
+-- starts joint_state_publisher_gui
+-- starts rviz2
+-
+-This script is intended to be run inside the container where `/usr/bin/xacro` and ROS2 are available.
+-"""
+-
+-from launch_ros.parameter_descriptions import ParameterValue
+ from launch import LaunchDescription
+ from launch.actions import DeclareLaunchArgument
+ from launch.conditions import IfCondition, UnlessCondition
++from launch_ros.parameter_descriptions import ParameterValue
+ from launch.substitutions import Command, LaunchConfiguration
+ from launch_ros.actions import Node
+-from launch_ros.substitutions import FindPackageShare
+-import argparse
+-
+-def generate_launch_description(file_format=None):
+ 
+-    if file_format == 'xacro':
+-        default_model_path = '/root/nav2_ws/urdf_modle/simple_car.xacro'
+-    elif file_format == 'sdf':
+-        default_model_path = '/root/nav2_ws/urdf_modle/simple_car.sdf'
+-    else:
+-        raise ValueError("Unsupported file format")
+ 
+-    default_rviz_config_path = '/root/nav2_ws/launch/robot_preview.rviz'
++def generate_launch_description():
++    model = LaunchConfiguration('model')
++    rviz_config = LaunchConfiguration('rvizconfig')
++    gui = LaunchConfiguration('gui')
++    robot_description = ParameterValue(Command(['xacro ', model]), value_type=str)
+ 
+     robot_state_publisher_node = Node(
+         package='robot_state_publisher',
+         executable='robot_state_publisher',
+-        parameters=[{'robot_description': ParameterValue(Command(['xacro ', LaunchConfiguration('model')]), value_type=str)}]
++        output='screen',
++        parameters=[{'robot_description': robot_description}],
+     )
+     joint_state_publisher_node = Node(
+         package='joint_state_publisher',
+         executable='joint_state_publisher',
+         name='joint_state_publisher',
+-        parameters=[{'robot_description': Command(['xacro ', default_model_path])}],
+-        condition=UnlessCondition(LaunchConfiguration('gui'))
++        parameters=[{'robot_description': robot_description}],
++        condition=UnlessCondition(gui),
+     )
+     joint_state_publisher_gui_node = Node(
+         package='joint_state_publisher_gui',
+         executable='joint_state_publisher_gui',
+         name='joint_state_publisher_gui',
+-        condition=IfCondition(LaunchConfiguration('gui'))
++        condition=IfCondition(gui),
+     )
+     rviz_node = Node(
+         package='rviz2',
+         executable='rviz2',
+         name='rviz2',
+         output='screen',
+-        arguments=['-d', LaunchConfiguration('rvizconfig')],
++        arguments=['-d', rviz_config],
+     )
+ 
+     return LaunchDescription([
+-        DeclareLaunchArgument(name='gui', default_value='True', description='Flag to enable joint_state_publisher_gui'),
+-        DeclareLaunchArgument(name='model', default_value=default_model_path, description='Absolute path to robot model file'),
+-        DeclareLaunchArgument(name='rvizconfig', default_value=default_rviz_config_path, description='Absolute path to rviz config file'),
++        DeclareLaunchArgument(
++            'gui',
++            default_value='true',
++            description='Start joint_state_publisher_gui',
++        ),
++        DeclareLaunchArgument(
++            'model',
++            default_value='/root/nav2_ws/urdf_modle/simple_car.xacro',
++            description='Absolute path to the robot Xacro file',
++        ),
++        DeclareLaunchArgument(
++            'rvizconfig',
++            default_value='/root/nav2_ws/launch/robot_preview.rviz',
++            description='Absolute path to the RViz configuration',
++        ),
+         joint_state_publisher_node,
+         joint_state_publisher_gui_node,
+         robot_state_publisher_node,
+         rviz_node
+     ])
+-
+-if __name__ == '__main__':
+-    # Allow running this file directly: it will act like `ros2 launch` for the contained description.
+-    import sys
+-    from launch import LaunchService
+-    parser = argparse.ArgumentParser(description="Example flag parser")
+-    parser.add_argument('--file_format', type=str, help='Type of the file to process (xacro or sdf)')
+-
+-    args = parser.parse_args()
+-    file_format = args.file_format
+-
+-    ld = generate_launch_description(file_format=file_format)
+-    ls = LaunchService(argv=sys.argv[1:])
+-    ls.include_launch_description(ld)
+-    sys.exit(ls.run())
+diff --git a/nav2_ws/launch/simulation_launch.py b/nav2_ws/launch/simulation_launch.py
+new file mode 100644
+index 0000000..17cc6da
+--- /dev/null
++++ b/nav2_ws/launch/simulation_launch.py
+@@ -0,0 +1,74 @@
++#!/usr/bin/env python3
++
++from launch import LaunchDescription
++from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler, TimerAction
++from launch.event_handlers import OnProcessExit
++from launch.substitutions import LaunchConfiguration
++from launch_ros.actions import Node
++
++
++def generate_launch_description():
++    model = LaunchConfiguration('model')
++    generated_model = LaunchConfiguration('generated_model')
++
++    generate_model = ExecuteProcess(
++        cmd=['xacro', model, '-o', generated_model],
++        output='screen',
++    )
++    gazebo = ExecuteProcess(
++        cmd=[
++            'ros2',
++            'launch',
++            'ros_gz_sim',
++            'gz_sim.launch.py',
++            'gz_args:=-r empty.sdf',
++        ],
++        output='screen',
++    )
++    spawn_robot = ExecuteProcess(
++        cmd=[
++            'ros2',
++            'run',
++            'ros_gz_sim',
++            'create',
++            '-file',
++            generated_model,
++            '-name',
++            'simple_pickup',
++            '-z',
++            '0.055',
++        ],
++        output='screen',
++    )
++    bridge = Node(
++        package='ros_gz_bridge',
++        executable='parameter_bridge',
++        arguments=[
++            '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
++            '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
++            '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
++        ],
++        output='screen',
++    )
++
++    return LaunchDescription([
++        DeclareLaunchArgument(
++            'model',
++            default_value='/root/nav2_ws/urdf_modle/simple_car.sdf',
++            description='Absolute path to the SDF Xacro model',
++        ),
++        DeclareLaunchArgument(
++            'generated_model',
++            default_value='/tmp/simple_car.generated.sdf',
++            description='Path for the expanded SDF model',
++        ),
++        gazebo,
++        bridge,
++        RegisterEventHandler(
++            OnProcessExit(
++                target_action=generate_model,
++                on_exit=[TimerAction(period=3.0, actions=[spawn_robot])],
++            )
++        ),
++        generate_model,
++    ])
+\ No newline at end of file
+diff --git a/nav2_ws/urdf_modle/simple_car.sdf b/nav2_ws/urdf_modle/simple_car.sdf
+index e22e7f2..7d6f2cd 100644
+--- a/nav2_ws/urdf_modle/simple_car.sdf
++++ b/nav2_ws/urdf_modle/simple_car.sdf
+@@ -179,13 +179,13 @@
+                         </box>
+                     </geometry>
+                 </collision>
++                <xacro:box_inertia m="${chassis_mass}" w="${base_width}" d="${base_length}" h="${base_height}" />
+             </link>
+ 
+             <!-- Virtual footprint link: used by navigation stacks to represent the robot's
+                footprint projected onto the ground plane. No visual or collision. -->
+             <link name="${prefix}base_footprint">
+                 <pose relative_to="${prefix}base_footprint_joint" />
+-                <xacro:box_inertia m="15" w="${base_width}" d="${base_length}" h="${base_height}" />
+             </link>
+ 
+             <!-- Fixed joint from chassis center to footprint at ground level. We place the
+@@ -209,5 +209,16 @@
+         <!-- Default instantiation -->
+         <xacro:four_wheel_car />
+ 
++        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
++            <left_joint>drivewhl_l_joint</left_joint>
++            <right_joint>drivewhl_r_joint</right_joint>
++            <wheel_separation>0.145</wheel_separation>
++            <wheel_radius>0.03</wheel_radius>
++            <topic>/cmd_vel</topic>
++            <odom_topic>/odom</odom_topic>
++            <frame_id>odom</frame_id>
++            <child_frame_id>base_link</child_frame_id>
++        </plugin>
++
+     </model>
+ </sdf>
+\ No newline at end of file
+diff --git a/startup.sh b/startup.sh
+index a659a38b1653ba2e174e4ed056dac26ad078f52b..3ec7fd94b0d552a0067c3082697e24c9eb903211 100755
+GIT binary patch
+literal 3833
+zcma)9+j84B5Pj!YY*0<cY(mra^d)qZR%x8rGjZgxm8m<9tAR*JL_-n`3Cj0=dv`(b
+zqD#{HA)&y%VbAW_<xkK2sx17O%zTk8VaChYaY~`V6P1Eo=3>ref=6K?b3Kh@F=T_C
+zFapm5e8ArsPeuLf;qB<+czQAZeE$2<)!y|Ja~V8;4*5;wGH0%eP)rLkt7H-l=R7He
+zBU8Q*Q!+4Qg({~vf-ePgG+)@mglkc1=Ac-nr@1Qh@D=_!y5Lz!Kc@-56Btqz<-af|
+zQ6W#JH>&tr<~&5BgDz}8<I98TO^N13noo1C<012PnlmR-;a5@2Wg_fxUoE{0Ri?Sj
+zM8TX?MQAlI#8QeI<~UV}k?pwf-~j%GT*K?vN8|U-XF3mHum@Kv*HUHWHA;9fNi}~L
+zvAO{r%MxOd<dBMzlt^seh|vG<DQ{r&CbI>q2r!8wQ3)rfqYp>5!U?4l3?4fX;#MU(
+zfHto#$!nO5J~ZZQdCWF+;&sN2Yz}AR^NAHsWmqWhe0%}uBhx_1@2L?gMk#^G`RLO{
+zt=TEHfc10;Go!PFv(e<(I{HW$0y%1N?CI<_FdD_EuXwCV4TP;KcyR|<nIhB*pSsHt
+z+(vQMSNy%f7ffve;Vo|ax7+o5RbULHa5{cx(+;*CUP39;m!JxpqRy`sa2=|RC&#&o
+zvDRQAG!{n*EQsea&_Ny~!7_+~S&#+{@YNwi3PGd7Dg|~M9x;%aIilm(1yg{BAa13G
+zJvcmU-_2cE?KoXjqAwubx{7S44aR4a(fJ3~7tt<st+-7fck8RxoyoR|Bxqy3S+~h8
+zUD)j2EipxCuj}7!mS!%dZM~tlSV~=}+j*Ojzy%S;3fS1RFL+i68}VC(l~n@IfESA@
+z#b#je=J~;4jYa)v@Hpt_^2@J{#glBw6B!Y}NDM)1`oFA*l7~oDnQ)v?r76#lgO}Kc
+z5kA5jKN3qntC9o`-aOxj$47XuH?R`OGdA|fdNM)oAHtJ!bp>981-6C&gX`<Qr9T>C
+zg-mHIuPTd><2IB`GFFYx(fArD{<{{WbwAyk6-PfZu<4Tx3{jcVWH9^({<_-pUR}Q!
+ztX=Aih%Bv;J7&n8h-V=~yj5ShGma=fIkp?Ac-nTf9sY<6@Mu)s2K=8J+)q)yb+nx_
+z`oNg#F__n55{FqgE`veSn9M1vEW^1lZO2qe6WXGlm*9QF>5Rioivk$WLL8{77}myc
+zLOXH}gnxz*ZJHuz4r%1ntW)>I1@cx-qX<DRH9d5`u?y(Hnm2T0LqWGWY;n=6U1u&G
+z8xI?-&=(>&L?S^7!;++(qAq)rkva_IQR}o9uN5m&*}f$oc;#pR*F=5gx3sl<=VJBL
+zz|q<SKok7O^}g{I_anS|`W2@ZcsXjfB<Jrg_`R4Z1N0OrryTB>v?5ptY$P-fV|*x5
+z{3jE77~>o?0-m>22^KV3TkFxlFO<^FC=Ci+WoVxC6gJ#j6&p-XrHoUrl=ot|zi`|R
+zy}CP|4YA~CUs$W7rr;jlom`xK9Q_%1Pa7mqziB&$c2X<}7?5Sd-2HAbG)8x5sH}H^
+z%l&<?%H-|3hklM589<sOa^p+fdigBD4)40Zb%LokNW2*Ccpk0I%-&--un+7z$!z=t
+zw2Jt<?N5Y&_6mSrH$GgBK2MIv=O>doKUnsru)5>5tdjmpXf6JoN`vDiuXL;msqcb9
+zQM7c8PHb3L$ZjWAhlf>4h1&M}R7O3vVS|Up|J84}|92gM1--fjpi3(A9?c>Zg^A!<
+zmA4CZpE=l|?-XI#oOr|!xL%>B9IPogx;&Y{$)^cSj?Pb=x|zGR)VS~13rfukEoiE(
+zI9o4k<f5%*ZR1VU0%_Nqt0ch{e=Tr>vYC#1CY1@VvM`>~*GKzhfnPOrxSQWK^vq1z
+z8x~|ZW7dFQv4O8E+~RS!=$j$b#H|P|gSZXt)7nUdrD1=K>KkEG<Pulnf`?iz>03|h
+zJC}mD_a(b{&4<>01O7@9&9^0ZNeEv|4p^xw`n2(J5yEOK{lEGB{hg0}Ugf*=9ZGRE
+jGKQ}z^DR^QGDDn_WK9%b9zdN5Sm8InKJ*8@G%@F2+dif-
+
+literal 3946
+zcmeHKQE%He5PsLMxT;1`1C^C@dzk`n=vr(mP@qN90xjCWpe4%UB8e<X$#L5L_uY|_
+zA}dNaY_H3MW6^iV<M-WtM?HKHZ$%w%nJI$cq2U&yYy1MX5C%-Dg|dL(a;YJeb<1nP
+z>y$qMR%c)(uvUr;Dq$?U;$}sj8P8c$T4-6>a1)?s$~T&C8&PKKoRx+LqGCI~saeI>
+zp_XQ|=d9&nVA-x)EScrThJo71#;$+Dzrbo%8zr^fl<dIuI&3oaV;Gb&W#wis^_5X9
+z#dxc@X6@6>-e5dlsf}W`SckE#R2XD3z2Z6-CGVD3adp6BSte?(L&{z;Z8#pas_29z
+zt^?D%rsB0V!M;FO*l{bBH4r96k|!duiAu_(O|oR0gn&PtK_&x$lwqU=K7*+75ujMQ
+ze>^QDgzpSukig;uK1RhQekk1A78@(+%&M`M;m8^wDiXLT<lZw=@KQm=4F#Fl<q5Hs
+za_BGznWGN}2l~WTBz_r)3wYd7m%#b!3&+WFVs8^blBU+4t*Na_far3iQ;Af|2%`e#
+zTiel2#O>6x#9ex}!LbcWODj`Zjy#F~sb`yjD+m}0!ht&S8p>npnqj(#KNWRf!8K0_
+zVSNCqB%r!6qfk^+(<s|fl%d#0K9ho@s^Hhc!inSh?9Bbkm!83)Ypibg*gz~jZC$r4
+zUcY(!?EH7nRTsl9iK*`xs3rLB3g_HQbnhwX8*a|7U3$RB9XMx~VZ7UJoU_<2v1=yn
+zIcN9jmnHZPdRe2yp!#5k30XtbTf@(fp8D1yWKVB_<A$ZE0X3&aH`v6$$`W)_*P`B$
+zym=ik&=^{vrZI}AA{RXKfCruN=GJ(<c&ucGY5~eX^ckWE>%?-63W?QYB`Ve8R_~HU
+z&q}xqL=GPzsv%t54I9Gc8D-#=!yotpQ&yDOy(znmV0ORNYUK;0%hsKLX5%0i1W#J<
+z^a?OTLIHE$^$;LtnzQUcb!$)){n`A(Ef#Lo;c@Tj1AnNa`G9(O^z0<LOTwScZ{)_$
+zktGc&YLh1@dzEZ4XUy9f6JXBQ;~h?RfVK03OL+9Cr(=AkIU;^L(pMUkI5%-Z`V?p3
+zpTO2};UPGuj493Ie5Z`*N?@t@+(@rSwbYTOq%mTPBgze12f^s%(aqrQQN*Lc*ROc!
+zdoj6Fg1^!f9}xX#mFAO)?6CVJd5CiSY0~`hi$M&+yT69BRf>%7*bU!Guh&k_{Yjrt
+zCD+nIinVKT7Fu5n4<O1g`XEj5$_JPu{W-bP(KDfWij94M8Aqo!)fL(RPV~9Z_oe>+
+z^z=XEjowjHi|c=p`QZAU+;45XJfH%(@)~py_JW4zk!0ds3d<C=(71jzc*&bMQ6&UJ
+z3_q;~J*7P&RB)syigbk^HMi?R8eEE$7A?+WlBG{B@2EwzC%3^ciM5orzY&ftzr26;
+z?(HA1&tJa%@U632y=RRrq!#uN_NEc9+jaQj<;9y<&pxad-Iw8K+Vf8F#C<$pOYwcy
+zJ*Ej=B;wWZsP}_MWQr;>;)btJPfkv%ZI@Q)&Phnb^Lo(RExt^q__vVCa^WWbGUz1u
+zc|ZAZC^BskQb(q1Q&=3+;}zMHZ|KrE{Op|_!E^&hF=Le~InI(7-5UX3txDF^X#u(w
+zH$io9+cm1YZEvm_-V)cLkqup6W1Q<qpNaouH#dhECALv3dQTyt?rj{sjeCbMv8XX%
+zSx!uSd8h+YTmJx21^5!v!ck$wZVAJB+oRy!+k`W5uSzVnq9qX-?3GY>#dmu{q$i;@
+z|J<NpxEF|(y|yE_E~VpCJVLS3ycK+pcP|2Lr4IgL!8bVdDrUi9<;dvYRS;d|qUChu
+x*0S;zbe%O>eiv(8{2yt8_HU6!q!8!s*2J%Q>O?7=_64}oj8asDJB95+`~~JZ0D=Gj
+

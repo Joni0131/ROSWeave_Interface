@@ -179,13 +179,13 @@
                         </box>
                     </geometry>
                 </collision>
+                <xacro:box_inertia m="${chassis_mass}" w="${base_width}" d="${base_length}" h="${base_height}" />
             </link>
 
             <!-- Virtual footprint link: used by navigation stacks to represent the robot's
                footprint projected onto the ground plane. No visual or collision. -->
             <link name="${prefix}base_footprint">
                 <pose relative_to="${prefix}base_footprint_joint" />
-                <xacro:box_inertia m="15" w="${base_width}" d="${base_length}" h="${base_height}" />
             </link>
 
             <!-- Fixed joint from chassis center to footprint at ground level. We place the
@@ -208,6 +208,21 @@
 
         <!-- Default instantiation -->
         <xacro:four_wheel_car />
+
+        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+            <left_joint>drivewhl_l_joint</left_joint>
+            <right_joint>drivewhl_r_joint</right_joint>
+            <wheel_separation>0.145</wheel_separation>
+            <wheel_radius>0.03</wheel_radius>
+            <topic>/cmd_vel</topic>
+            <odom_topic>/odom</odom_topic>
+            <frame_id>odom</frame_id>
+            <child_frame_id>base_link</child_frame_id>
+            <!-- Publish odom->base_link and the wheel joints so the TF tree is
+                 usable by Nav2 once /tf is bridged to ROS. -->
+            <publish_odom_tf>true</publish_odom_tf>
+            <publish_wheel_tf>true</publish_wheel_tf>
+        </plugin>
 
     </model>
 </sdf>
