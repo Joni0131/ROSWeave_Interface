@@ -41,25 +41,15 @@
                     <box size="${base_length} ${base_width} ${base_height}" />
                 </geometry>
             </collision>
-            <inertial>
-                <!-- approximate box inertia -->
-                <mass value="${chassis_mass}" />
-                <origin xyz="0 0 0" />
-                <inertia
-                    ixx="${(1.0/12.0)*chassis_mass*(base_height*base_height + base_width*base_width)}"
-                    ixy="0.0" ixz="0.0"
-                    iyy="${(1.0/12.0)*chassis_mass*(base_length*base_length + base_height*base_height)}"
-                    iyz="0.0"
-                    izz="${(1.0/12.0)*chassis_mass*(base_length*base_length + base_width*base_width)}" />
-            </inertial>
+            <xacro:box_inertia m="${chassis_mass}" w="${base_width}" d="${base_length}" h="${base_height}" />
         </link>
 
         <!-- Virtual footprint link: used by navigation stacks to represent the robot's
-               footprint projected onto the ground plane. No visual or collision. -->
+           footprint projected onto the ground plane. No visual or collision. -->
         <link name="${prefix}base_footprint" />
 
         <!-- Fixed joint from chassis center to footprint at ground level. We place the
-               footprint at the wheel bottom (ground) computed as -base_height/2 - ground_clearance -->
+           footprint at the wheel bottom (ground) computed as -base_height/2 - ground_clearance -->
         <joint name="${prefix}base_footprint_joint" type="fixed">
             <parent link="${prefix}base_link" />
             <child link="${prefix}base_footprint" />
@@ -85,15 +75,7 @@
                         <cylinder radius="${wheel_radius}" length="${wheel_width}" />
                     </geometry>
                 </collision>
-                <inertial>
-                    <mass value="${wheel_mass}" />
-                    <origin xyz="0 0 0" />
-                    <!-- rough cylinder inertia -->
-                    <inertia ixx="${0.5*wheel_mass*wheel_radius*wheel_radius}" ixy="0.0" ixz="0.0"
-                        iyy="${(1.0/12.0)*wheel_mass*(3*wheel_radius*wheel_radius + wheel_width*wheel_width)}"
-                        iyz="0.0"
-                        izz="${(1.0/12.0)*wheel_mass*(3*wheel_radius*wheel_radius + wheel_width*wheel_width)}" />
-                </inertial>
+                <xacro:cylinder_inertia m="0.5" r="${wheel_radius}" h="${wheel_width}" />
             </link>
         </xacro:macro>
 
@@ -164,8 +146,20 @@
             <axis xyz="0 1 0" />
         </joint>
 
-        <!-- Note: do not attach to an undefined 'world' link (some previewers require base_link to
-        be the root). -->
+        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+            <left_joint>drivewhl_l_joint</left_joint>
+            <right_joint>drivewhl_r_joint</right_joint>
+            <wheel_separation>0.145</wheel_separation>
+            <wheel_radius>0.03</wheel_radius>
+            <topic>/cmd_vel</topic>
+            <odom_topic>/odom</odom_topic>
+            <frame_id>odom</frame_id>
+            <child_frame_id>base_link</child_frame_id>
+            <!-- Publish odom->base_link and the wheel joints so the TF tree is
+                 usable by Nav2 once /tf is bridged to ROS. -->
+            <publish_odom_tf>true</publish_odom_tf>
+            <publish_wheel_tf>true</publish_wheel_tf>
+        </plugin>
 
     </xacro:macro>
 
