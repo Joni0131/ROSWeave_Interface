@@ -217,8 +217,8 @@
             <topic>/cmd_vel</topic>
             <odom_topic>/odom</odom_topic>
             <frame_id>odom</frame_id>
-            <child_frame_id>base_link</child_frame_id>
-            <!-- Publish odom->base_link and the wheel joints so the TF tree is
+            <child_frame_id>base_footprint</child_frame_id>
+            <!-- Publish odom->base_footprint and the wheel joints so the TF tree is
                  usable by Nav2 once /tf is bridged to ROS. -->
             <publish_odom_tf>true</publish_odom_tf>
             <publish_wheel_tf>true</publish_wheel_tf>

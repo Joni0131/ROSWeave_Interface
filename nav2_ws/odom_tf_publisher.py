@@ -22,7 +22,7 @@ class OdometryTFPublisher(Node):
         transform = TransformStamped()
         transform.header = message.header
         transform.header.frame_id = message.header.frame_id or 'odom'
-        transform.child_frame_id = message.child_frame_id or 'base_link'
+        transform.child_frame_id = message.child_frame_id or 'base_footprint'
         transform.transform.translation.x = message.pose.pose.position.x
         transform.transform.translation.y = message.pose.pose.position.y
         transform.transform.translation.z = message.pose.pose.position.z

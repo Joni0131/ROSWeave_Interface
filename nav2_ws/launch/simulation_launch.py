@@ -10,6 +10,7 @@ from launch_ros.actions import Node
 def generate_launch_description():
     model = LaunchConfiguration('model')
     generated_model = LaunchConfiguration('generated_model')
+    world = LaunchConfiguration('world')
 
     generate_model = ExecuteProcess(
         cmd=['xacro', model, '-o', generated_model],
@@ -21,7 +22,7 @@ def generate_launch_description():
             'launch',
             'ros_gz_sim',
             'gz_sim.launch.py',
-            'gz_args:=-r empty.sdf',
+            ['gz_args:=-r ', world],
         ],
         output='screen',
     )
@@ -45,7 +46,13 @@ def generate_launch_description():
         output='screen',
     )
     initial_pose_publisher = ExecuteProcess(
-        cmd=['python3', '/root/nav2_ws/publish_initial_pose.py'],
+        cmd=[
+            'python3',
+            '/root/nav2_ws/publish_initial_pose.py',
+            '--ros-args',
+            '-p',
+            'use_sim_time:=true',
+        ],
         output='screen',
     )
 
@@ -57,9 +64,9 @@ def generate_launch_description():
             '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
             '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
-            # The DiffDrive plugin publishes odom->base_link and the wheel
-            # joints on Gazebo's /tf; Nav2 needs them in the ROS graph.
-            '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+            # odom_tf_publisher.py turns /odom into odom -> base_footprint.
+            # Gazebo's DiffDrive publishes its TF on /model/simple_pickup/tf,
+            # not /tf, so bridging /tf would only create a dead bridge.
         ],
         output='screen',
     )
@@ -74,6 +81,11 @@ def generate_launch_description():
             'generated_model',
             default_value='/tmp/simple_car.generated.sdf',
             description='Path for the expanded SDF model',
+        ),
+        DeclareLaunchArgument(
+            'world',
+            default_value='/root/nav2_ws/worlds/demo_world.sdf',
+            description='Gazebo world that matches the Nav2 demo map',
         ),
         gazebo,
         bridge,

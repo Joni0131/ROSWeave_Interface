@@ -19,18 +19,19 @@ map_data[0:height, width-1] = 255
 map_data[0, 0:width] = 255
 map_data[height-1, 0:width] = 255
 
-# Add a wall in the middle
-map_data[40:60, 40:60] = 255
+# Add a 21 x 21 cell (1.05 m) block in the middle, matching map.pgm and
+# nav2_ws/worlds/demo_world.sdf.
+map_data[40:61, 40:61] = 255
 
 cv2.imwrite(os.path.join(map_dir, 'map.pgm'), map_data)
 
 map_yaml = {
     'image': 'map.pgm',
     'resolution': resolution,
-    'origin': [0.0, 0.0, 0.0],
+    'origin': [-1.0, -1.0, 0.0],
     'occupied_thresh': 0.65,
     'free_thresh': 0.196,
-    'negate': False,
+    'negate': True,
     'mode': 'trinary'
 }
 

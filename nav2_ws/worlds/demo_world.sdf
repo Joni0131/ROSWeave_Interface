@@ -1,0 +1,198 @@
+<?xml version="1.0" ?>
+<!--
+  A 5 m x 5 m room that matches nav2_ws/maps/map.yaml (origin [-1, -1, 0],
+  100 x 100 cells at 0.05 m/cell).  The outer walls and the 1.05 m central
+  block occupy exactly the same cells as the demo map, so AMCL can match the
+  simulated laser scan against the static map.
+
+  map.yaml cells (origin at the lower-left corner of the image):
+    outer walls: x/y in [-1.0, -0.95] and [3.95, 4.0]
+    center block: x/y in [1.0, 2.05]
+-->
+<sdf version="1.6">
+  <world name="demo">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin
+      filename="gz-sim-physics-system"
+      name="gz::sim::systems::Physics">
+    </plugin>
+    <plugin
+      filename="gz-sim-user-commands-system"
+      name="gz::sim::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="gz-sim-scene-broadcaster-system"
+      name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin
+      filename="gz-sim-contact-system"
+      name="gz::sim::systems::Contact">
+    </plugin>
+    <!-- Required for the GPU lidar. Without the Sensors system the
+         <sensor type="gpu_lidar"> in the robot model never runs, so no
+         /scan messages reach AMCL. -->
+    <plugin
+      filename="gz-sim-sensors-system"
+      name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- One static link with one collision/visual pair per map obstacle. -->
+    <model name="demo_room">
+      <static>true</static>
+      <link name="room_link">
+        <collision name="wall_left_collision">
+          <pose>-0.975 1.5 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.05 5.0 1.0</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="wall_left_visual">
+          <pose>-0.975 1.5 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.05 5.0 1.0</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+
+        <collision name="wall_right_collision">
+          <pose>3.975 1.5 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.05 5.0 1.0</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="wall_right_visual">
+          <pose>3.975 1.5 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.05 5.0 1.0</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+
+        <collision name="wall_bottom_collision">
+          <pose>1.5 -0.975 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>5.0 0.05 1.0</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="wall_bottom_visual">
+          <pose>1.5 -0.975 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>5.0 0.05 1.0</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+
+        <collision name="wall_top_collision">
+          <pose>1.5 3.975 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>5.0 0.05 1.0</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="wall_top_visual">
+          <pose>1.5 3.975 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>5.0 0.05 1.0</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+
+        <!-- Matches map.pgm rows/cols 40..60: 21 cells = 1.05 m, spanning
+             x/y in [1.0, 2.05], so the center is (1.525, 1.525). -->
+        <collision name="center_block_collision">
+          <pose>1.525 1.525 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.05 1.05 1.0</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="center_block_visual">
+          <pose>1.525 1.525 0.5 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.05 1.05 1.0</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.6 0.4 0.2 1</ambient>
+            <diffuse>0.6 0.4 0.2 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>

@@ -23,10 +23,10 @@ done >> nav2_ws/maps/map.pgm
 cat <<EOF > nav2_ws/maps/map.yaml
 image: map.pgm
 resolution: 0.05
-origin: [0.0, 0.0, 0.0]
+origin: [-1.0, -1.0, 0.0]
 occupied_thresh: 0.65
 free_thresh: 0.196
-negate: false
+negate: true
 mode: trinary
 EOF
 

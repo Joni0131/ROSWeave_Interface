@@ -30,6 +30,7 @@ def generate_launch_description():
             'model': LaunchConfiguration('model'),
             'gui': 'false',
             'rvizconfig': '/root/nav2_ws/launch/robot_preview.rviz',
+            'use_sim_time': 'true',
         }.items()
     )
 

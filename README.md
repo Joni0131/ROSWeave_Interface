@@ -26,9 +26,9 @@ The script resolves its files relative to its own location, so it can be invoked
 ```
 
 - `preview` starts the micro-ROS agent, robot state publishers, and RViz.
-- `sim` starts the agent, Gazebo, the simulated car, and bridges `/clock`, `/cmd_vel`, `/odom`, and `/tf`.
+- `sim` starts the agent, Gazebo with the demo room, the simulated car, and bridges `/clock`, `/cmd_vel`, `/odom`, and `/scan`. The odometry is converted into the `odom -> base_footprint` transform.
 - `agent` starts only the micro-ROS agent and follows its logs.
-- `demo` starts the micro-ROS agent, Gazebo, the simulated car, RViz, and the Nav2 navigation stack with a pre-built map.
+- `demo` starts the micro-ROS agent, Gazebo with the demo room, the simulated car, RViz, and the Nav2 navigation stack with a pre-built map.
 
 Force an image rebuild after changing the Dockerfile:
 
@@ -47,7 +47,7 @@ To run a full Nav2 navigation demo:
    sudo DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY ./startup.sh -m demo
    ```
 2. The demo publishes a default AMCL initial pose at `(0, 0)` in the map frame. Replace it with the **2D Pose Estimate** tool if the simulated robot has moved or is at another location.
-3. Wait until the local costmap becomes active and verify the transform chain `map -> odom -> base_link`.
+3. Wait until the local costmap becomes active and verify the transform chain `map -> odom -> base_footprint -> base_link`.
 4. Use **Nav2 Goal** to click a destination on the map. Click to set the position, then drag to set the final heading.
 5. Set RViz **Fixed Frame** to `map`, and enable **Map**, **RobotModel**, **LaserScan**, and **TF** if the display is incomplete.
 
