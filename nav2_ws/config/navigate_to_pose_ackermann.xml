@@ -1,0 +1,53 @@
+<!--
+  Ackermann variant of Nav2's navigate_to_pose_w_replanning_and_recovery tree.
+
+  Two deliberate changes from the stock Jazzy tree:
+
+  1. "Spin" is replaced by "BackUp". A car with Ackermann steering cannot
+     rotate in place, so Spin always times out (10 s) and leaves the robot
+     stuck. Backing up along an arc is a legal evasive action.
+
+  2. The "WouldA*RecoveryHelp" conditions are removed. In Jazzy they only
+     accept UNKNOWN / NO_VALID_PATH / TIMEOUT, so a planner failure reported
+     as START_OCCUPIED or GOAL_OCCUPIED makes both conditions false, the
+     recovery Sequence fails, and Nav2 aborts the goal without ever clearing
+     the costmaps or trying to move. That is exactly the "Start occupied"
+     loop this robot was getting stuck in: the recovery branch was gated
+     off. Recovery now always runs (clear costmaps, then back up), which is
+     safe for this single-robot demo.
+
+  Everything else is the stock behaviour: replan at 1 Hz and retry the
+  controller/planner once before falling through to the recovery actions.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <BackUp backup_dist="0.50" backup_speed="0.15"/>
+          <Wait wait_duration="5.0"/>
+          <BackUp backup_dist="0.30" backup_speed="0.10"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

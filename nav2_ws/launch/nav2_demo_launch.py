@@ -14,8 +14,13 @@ def generate_launch_description():
     map_path = os.path.join(demo_dir, '../maps/map.yaml')
     
     # Arguments
-    model_arg = DeclareLaunchArgument('model', default_value='/root/nav2_ws/urdf_modle/simple_car.xacro')
+    model_arg = DeclareLaunchArgument('model', default_value='/root/nav2_ws/urdf_modle/target_car.xacro')
     map_arg = DeclareLaunchArgument('map', default_value=map_path)
+    params_arg = DeclareLaunchArgument(
+        'params_file',
+        default_value='/root/nav2_ws/config/nav2_ackermann.yaml',
+        description='Nav2 parameters tuned for the Ackermann target car',
+    )
 
     # 1. Launch Simulation
     sim_launch = IncludeLaunchDescription(
@@ -41,13 +46,15 @@ def generate_launch_description():
         ]),
         launch_arguments={
             'map': LaunchConfiguration('map'),
-            'use_sim_time': 'true'
+            'use_sim_time': 'true',
+            'params_file': LaunchConfiguration('params_file'),
         }.items()
     )
 
     return LaunchDescription([
         model_arg,
         map_arg,
+        params_arg,
         sim_launch,
         preview_launch,
         nav2_bringup_launch

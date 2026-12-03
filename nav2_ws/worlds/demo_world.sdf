@@ -7,7 +7,7 @@
 
   map.yaml cells (origin at the lower-left corner of the image):
     outer walls: x/y in [-1.0, -0.95] and [3.95, 4.0]
-    center block: x/y in [1.0, 2.05]
+    center block: x in [1.0, 2.05], y in [0.95, 2.0]
 -->
 <sdf version="1.6">
   <world name="demo">
@@ -169,10 +169,14 @@
           </material>
         </visual>
 
-        <!-- Matches map.pgm rows/cols 40..60: 21 cells = 1.05 m, spanning
-             x/y in [1.0, 2.05], so the center is (1.525, 1.525). -->
+        <!-- Matches map.pgm rows 40..60 and cols 40..60: 21 cells = 1.05 m.
+             With origin (-1, -1) and row 0 at the top of the image, the
+             columns span x [1.0, 2.05] but the rows span y [0.95, 2.0], so
+             the block centre is (1.525, 1.475).  Getting this wrong by one
+             row puts the physical block 5 cm away from the map block and
+             biases AMCL's map -> odom estimate. -->
         <collision name="center_block_collision">
-          <pose>1.525 1.525 0.5 0 0 0</pose>
+          <pose>1.525 1.475 0.5 0 0 0</pose>
           <geometry>
             <box>
               <size>1.05 1.05 1.0</size>
@@ -180,7 +184,7 @@
           </geometry>
         </collision>
         <visual name="center_block_visual">
-          <pose>1.525 1.525 0.5 0 0 0</pose>
+          <pose>1.525 1.475 0.5 0 0 0</pose>
           <geometry>
             <box>
               <size>1.05 1.05 1.0</size>
