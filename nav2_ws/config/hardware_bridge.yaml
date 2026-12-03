@@ -1,0 +1,41 @@
+# Parameters for nav2_ws/hardware_bridge.py
+#
+# Geometry must match urdf_modle/target_car.xacro.  Servo topics must match
+# the component names in the ROSWeave config (a component called "steer"
+# publishes /steer_target and /steer_info).
+hardware_bridge:
+  ros__parameters:
+    # ---- geometry (target_car.xacro) ----
+    wheelbase: 0.260          # axle to axle, metres
+    wheel_radius: 0.035       # 70 mm wheel, metres
+    max_steer: 0.5236         # 30 deg, radians
+    max_wheel_rad_s: 8.0      # clamp; set to the real speed at full PWM
+    odom_scale: 1.0           # calibrate over a measured straight-line distance
+
+    # ---- servo mapping ----
+    steer_center: 1.5707963   # SG90_180 centre = 90 deg = pi/2
+    steer_sign: 1.0           # use -1.0 if the steering servo is mirrored
+    drive_sign: 1.0           # use -1.0 if the drive servo spins the wrong way
+    steer_ratio: 1.0          # servo horn angle / wheel angle (calibrate)
+
+    # ---- ROSWeave topics ----
+    cmd_vel_topic: /cmd_vel
+    steer_target_topic: /steer_target
+    drive_target_topic: /drive_target
+    steer_info_topic: /steer_info
+    drive_info_topic: /drive_info
+
+    # ---- URDF joint names ----
+    steer_joint: front_left_steer_joint
+    steer_joint_mirror: front_right_steer_joint
+    drive_joint: rear_left_wheel_joint
+    drive_joint_mirror: rear_right_wheel_joint
+
+    # ---- frames ----
+    odom_frame: odom
+    base_frame: base_footprint
+
+    # ---- behaviour ----
+    publish_rate: 20.0        # Hz, odom + joint states + command refresh
+    cmd_vel_timeout: 0.5      # seconds without /cmd_vel before the drive stops
+    use_feedback_odom: false  # true only when the drive has real feedback

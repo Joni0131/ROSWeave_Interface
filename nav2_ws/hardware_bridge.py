@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Bridge between Nav2/teleop and the ROSWeave servo topics.
+
+The firmware exposes one target and one info topic per servo:
+
+    /<name>_target   std_msgs/Float64       command
+    /<name>_info     sensor_msgs/JointState feedback
+
+For ``SG90_180`` the target is an absolute angle in radians in ``[0, pi]``;
+for ``SG90_360`` it is a wheel speed in rad/s, clamped by the firmware.  This
+node turns ``/cmd_vel`` into those two commands and turns the feedback into
+the ``/odom``, ``/joint_states`` and ``odom -> base_footprint`` TF that Nav2
+and RViz expect, so the real car looks exactly like the Gazebo demo.
+
+The car is open loop: odometry integrates the *commanded* speed and steer
+angle.  It drifts; AMCL with the N10 corrects ``map -> odom``.
+
+Servo mounting is handled by two sign parameters (``steer_sign`` and
+``drive_sign``) and one centre offset (``steer_center``).  The geometry
+parameters must match ``urdf_modle/target_car.xacro``.
+"""
+
+import math
+
+import rclpy
+from geometry_msgs.msg import TransformStamped, Twist
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64
+from tf2_ros import TransformBroadcaster
+
+
+def normalize_angle(angle: float) -> float:
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+class HardwareBridge(Node):
+    def __init__(self):
+        super().__init__('hardware_bridge')
+
+        # Geometry (must match target_car.xacro).
+        self.wheelbase = self.declare_parameter('wheelbase', 0.260).value
+        self.wheel_radius = self.declare_parameter('wheel_radius', 0.035).value
+        self.max_steer = self.declare_parameter('max_steer', 0.5236).value
+        self.max_wheel_rad_s = self.declare_parameter('max_wheel_rad_s', 8.0).value
+        self.odom_scale = self.declare_parameter('odom_scale', 1.0).value
+
+        # Servo mapping.
+        self.steer_center = self.declare_parameter('steer_center', math.pi / 2.0).value
+        self.steer_sign = self.declare_parameter('steer_sign', 1.0).value
+        self.drive_sign = self.declare_parameter('drive_sign', 1.0).value
+        # Servo horn angle / wheel angle. 1.0 if the linkage is 1:1.
+        self.steer_ratio = self.declare_parameter('steer_ratio', 1.0).value
+
+        # ROSWeave topics.
+        cmd_vel_topic = self.declare_parameter('cmd_vel_topic', '/cmd_vel').value
+        steer_target_topic = self.declare_parameter('steer_target_topic', '/steer_target').value
+        drive_target_topic = self.declare_parameter('drive_target_topic', '/drive_target').value
+        steer_info_topic = self.declare_parameter('steer_info_topic', '/steer_info').value
+        drive_info_topic = self.declare_parameter('drive_info_topic', '/drive_info').value
+
+        # URDF joint names.
+        self.steer_joint = self.declare_parameter('steer_joint', 'front_left_steer_joint').value
+        self.steer_joint_mirror = self.declare_parameter(
+            'steer_joint_mirror', 'front_right_steer_joint').value
+        self.drive_joint = self.declare_parameter('drive_joint', 'rear_left_wheel_joint').value
+        self.drive_joint_mirror = self.declare_parameter(
+            'drive_joint_mirror', 'rear_right_wheel_joint').value
+
+        # Frames.
+        self.odom_frame = self.declare_parameter('odom_frame', 'odom').value
+        self.base_frame = self.declare_parameter('base_frame', 'base_footprint').value
+
+        # Behaviour.
+        publish_rate = self.declare_parameter('publish_rate', 20.0).value
+        self.cmd_vel_timeout = self.declare_parameter('cmd_vel_timeout', 0.5).value
+        self.use_feedback_odom = self.declare_parameter('use_feedback_odom', False).value
+
+        if self.wheelbase <= 0.0 or self.wheel_radius <= 0.0:
+            raise ValueError('wheelbase and wheel_radius must be positive')
+        if self.max_wheel_rad_s <= 0.0:
+            raise ValueError('max_wheel_rad_s must be positive')
+        if self.steer_ratio <= 0.0:
+            raise ValueError('steer_ratio must be positive')
+        publish_rate = max(1.0, float(publish_rate))
+
+        # State.
+        self.linear_velocity = 0.0      # m/s, commanded
+        self.steer_angle = 0.0          # rad, joint angle (0 = straight)
+        self.last_cmd_time = None
+        self.last_tick_time = None
+
+        self.odom_x = 0.0
+        self.odom_y = 0.0
+        self.odom_yaw = 0.0
+        self.yaw_rate = 0.0
+        self.current_velocity = 0.0
+        self.wheel_angle = 0.0
+
+        self.steer_measured = 0.0
+        self.drive_measured = 0.0
+        self.have_steer_info = False
+        self.have_drive_info = False
+        self.warned_names = set()
+        self.warned_in_place = False
+        self.timed_out = False
+
+        self.cmd_vel_sub = self.create_subscription(
+            Twist, cmd_vel_topic, self.cmd_vel_callback, 10)
+        self.steer_info_sub = self.create_subscription(
+            JointState, steer_info_topic, self.steer_info_callback, 10)
+        self.drive_info_sub = self.create_subscription(
+            JointState, drive_info_topic, self.drive_info_callback, 10)
+
+        self.steer_pub = self.create_publisher(Float64, steer_target_topic, 10)
+        self.drive_pub = self.create_publisher(Float64, drive_target_topic, 10)
+        self.joint_state_pub = self.create_publisher(JointState, '/joint_states', 10)
+        self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
+        self.tf_broadcaster = TransformBroadcaster(self)
+
+        self.create_timer(1.0 / publish_rate, self.timer_callback)
+
+        self.get_logger().info(
+            f'hardware bridge up: wheelbase={self.wheelbase:.3f} m, '
+            f'wheel_radius={self.wheel_radius:.3f} m, '
+            f'max_steer={math.degrees(self.max_steer):.1f} deg, '
+            f'max_wheel_rad_s={self.max_wheel_rad_s:.1f}')
+
+    # ------------------------------------------------------------------
+    # Subscribers
+    # ------------------------------------------------------------------
+    def cmd_vel_callback(self, message: Twist):
+        linear = message.linear.x
+        angular = message.angular.z
+        if not math.isfinite(linear) or not math.isfinite(angular):
+            self.get_logger().warn('Ignoring non-finite /cmd_vel')
+            return
+
+        max_linear = self.max_wheel_rad_s * self.wheel_radius
+        linear = clamp(linear, -max_linear, max_linear)
+
+        if abs(linear) < 1e-3:
+            # A mechanical Ackermann car cannot rotate in place. Stop the
+            # drive and hold the current steer angle.
+            if abs(angular) > 1e-3 and not self.warned_in_place:
+                self.warned_in_place = True
+                self.get_logger().warn(
+                    'Ackermann car cannot rotate in place; ignoring angular.z '
+                    'while linear.x is ~0')
+            self.linear_velocity = 0.0
+        else:
+            steer = math.atan(self.wheelbase * angular / linear)
+            self.steer_angle = clamp(steer, -self.max_steer, self.max_steer)
+            self.linear_velocity = linear
+
+        self.last_cmd_time = self.get_clock().now()
+        self.timed_out = False
+
+    def steer_info_callback(self, message: JointState):
+        self.have_steer_info = True
+        if message.position:
+            # The firmware reports the absolute servo angle; convert it to a
+            # joint angle relative to straight ahead.
+            self.steer_measured = (
+                self.steer_sign * (message.position[0] - self.steer_center)
+                / self.steer_ratio)
+        self._warn_about_name(message, self.steer_joint, 'steer')
+
+    def drive_info_callback(self, message: JointState):
+        self.have_drive_info = True
+        if message.velocity:
+            self.drive_measured = self.drive_sign * message.velocity[0]
+        self._warn_about_name(message, self.drive_joint, 'drive')
+
+    def _warn_about_name(self, message: JointState, expected: str, kind: str):
+        if not message.name or message.name[0] == expected:
+            return
+        actual = message.name[0]
+        if actual not in self.warned_names:
+            self.warned_names.add(actual)
+            self.get_logger().warn(
+                f'Firmware {kind} joint is "{actual}" but the URDF expects '
+                f'"{expected}". Set config.jointName to "{expected}" or update '
+                f'steer_joint/drive_joint in hardware_bridge.yaml.')
+
+    # ------------------------------------------------------------------
+    # Main loop
+    # ------------------------------------------------------------------
+    def timer_callback(self):
+        now = self.get_clock().now()
+        dt = 0.0
+        if self.last_tick_time is not None:
+            dt = (now - self.last_tick_time).nanoseconds * 1e-9
+        self.last_tick_time = now
+
+        self._apply_timeout(now)
+        self._integrate(dt)
+        self._publish_commands()
+        self._publish_odometry(now)
+        self._publish_joint_states(now)
+
+    def _apply_timeout(self, now):
+        if self.cmd_vel_timeout <= 0.0 or self.last_cmd_time is None:
+            return
+        age = (now - self.last_cmd_time).nanoseconds * 1e-9
+        if age > self.cmd_vel_timeout:
+            if not self.timed_out:
+                self.get_logger().warn(
+                    f'No /cmd_vel for {age:.2f} s; stopping the drive')
+                self.timed_out = True
+            self.linear_velocity = 0.0
+            # Keep the steer angle: stopping with the wheels straight would
+            # jerk the car if it is still rolling.
+
+    def _integrate(self, dt: float):
+        if dt <= 0.0:
+            return
+        # A suspend/resume or a stalled process must not teleport the odom.
+        dt = min(dt, 0.5)
+        velocity = self.linear_velocity * self.odom_scale
+        steer = self.steer_angle
+        if self.use_feedback_odom:
+            # The firmware echoes the last command today, so this is only
+            # useful once the drive has real feedback.
+            if self.have_drive_info:
+                velocity = self.drive_measured * self.wheel_radius * self.odom_scale
+            if self.have_steer_info:
+                steer = self.steer_measured
+        self.yaw_rate = velocity / self.wheelbase * math.tan(steer)
+        self.current_velocity = velocity
+        self.odom_x += velocity * math.cos(self.odom_yaw) * dt
+        self.odom_y += velocity * math.sin(self.odom_yaw) * dt
+        self.odom_yaw = normalize_angle(self.odom_yaw + self.yaw_rate * dt)
+        self.wheel_angle += (velocity / self.wheel_radius) * dt
+
+    def _publish_commands(self):
+        steer = Float64()
+        steer.data = clamp(
+            self.steer_center + self.steer_sign * self.steer_angle * self.steer_ratio,
+            0.0, math.pi)
+        self.steer_pub.publish(steer)
+
+        drive = Float64()
+        drive.data = clamp(
+            self.drive_sign * self.linear_velocity / self.wheel_radius,
+            -self.max_wheel_rad_s, self.max_wheel_rad_s)
+        self.drive_pub.publish(drive)
+
+    def _publish_odometry(self, now):
+        stamp = now.to_msg()
+        orientation_z = math.sin(self.odom_yaw / 2.0)
+        orientation_w = math.cos(self.odom_yaw / 2.0)
+
+        odom = Odometry()
+        odom.header.stamp = stamp
+        odom.header.frame_id = self.odom_frame
+        odom.child_frame_id = self.base_frame
+        odom.pose.pose.position.x = self.odom_x
+        odom.pose.pose.position.y = self.odom_y
+        odom.pose.pose.orientation.z = orientation_z
+        odom.pose.pose.orientation.w = orientation_w
+        odom.twist.twist.linear.x = self.current_velocity
+        odom.twist.twist.angular.z = self.yaw_rate
+        self._set_covariances(odom)
+        self.odom_pub.publish(odom)
+
+        transform = TransformStamped()
+        transform.header.stamp = stamp
+        transform.header.frame_id = self.odom_frame
+        transform.child_frame_id = self.base_frame
+        transform.transform.translation.x = self.odom_x
+        transform.transform.translation.y = self.odom_y
+        transform.transform.rotation.z = orientation_z
+        transform.transform.rotation.w = orientation_w
+        self.tf_broadcaster.sendTransform(transform)
+
+    @staticmethod
+    def _set_covariances(odom: Odometry):
+        # Planar robot: x, y and yaw are meaningful, the rest is unknown.
+        pose = [0.01, 0.01, 1e6, 1e6, 1e6, 0.05]
+        twist = [0.01, 1e6, 1e6, 1e6, 1e6, 0.05]
+        for index, value in enumerate(pose):
+            odom.pose.covariance[index * 7] = value
+        for index, value in enumerate(twist):
+            odom.twist.covariance[index * 7] = value
+
+    def _publish_joint_states(self, now):
+        if self.have_steer_info:
+            steer = self.steer_measured
+        else:
+            steer = self.steer_angle
+        wheel_velocity = self.current_velocity / self.wheel_radius
+
+        message = JointState()
+        message.header.stamp = now.to_msg()
+        message.name = [
+            self.steer_joint,
+            self.steer_joint_mirror,
+            self.drive_joint,
+            self.drive_joint_mirror,
+        ]
+        # One physical servo drives both front wheels through the linkage and
+        # one drives the solid rear axle, so mirror the values.
+        message.position = [steer, steer, self.wheel_angle, self.wheel_angle]
+        message.velocity = [0.0, 0.0, wheel_velocity, wheel_velocity]
+        self.joint_state_pub.publish(message)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = HardwareBridge()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

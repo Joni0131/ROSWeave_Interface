@@ -768,7 +768,12 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
 - `nav2_ws/launch/nav2_demo_launch.py` - sim + RViz + Nav2.
 - `nav2_ws/launch/preview_launch.py` - robot_state_publisher, joint state
   publisher, RViz.
-- `nav2_ws/launch/hardware_launch.py` - to add: hardware bringup.
+- `nav2_ws/launch/hardware_launch.py` - hardware bringup: model, bridge, RViz,
+  optional Nav2.
+- `nav2_ws/hardware_bridge.py` - `/cmd_vel` <-> servo topics, `/odom`,
+  `/joint_states`, odom TF.
+- `nav2_ws/config/hardware_bridge.yaml` - bridge geometry, servo signs, topic
+  and joint names.
 - `nav2_ws/urdf_modle/target_car.xacro` - measured robot model, used as the
   default by the preview, simulation, and demo launches.
 - `nav2_ws/config/nav2_ackermann.yaml` - Ackermann-tuned Nav2 parameters used
@@ -790,3 +795,29 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
   publisher.
 - `ROSWeave/include/main.h` - entity capacity limits.
 - `ROSWeave/data/app.js` - config generation and preserved `robot` slot.
+
+## Implementation status (2026-12-03)
+
+Started on branch `adapter-development`. The first milestone is a driveable
+car with teleop, not Nav2.
+
+Done:
+
+- `nav2_ws/hardware_bridge.py`: `/cmd_vel` -> `/steer_target` +
+  `/drive_target`; `/steer_info` + `/drive_info` -> merged `/joint_states`;
+  commanded-speed odometry -> `/odom` + `odom -> base_footprint`; a 0.5 s
+  `/cmd_vel` timeout; mirrored joints for the single steer/drive servos.
+- `nav2_ws/config/hardware_bridge.yaml`: geometry, servo signs, topic and
+  joint names.
+- `nav2_ws/launch/hardware_launch.py`: shared xacro + bridge + RViz, with
+  optional Nav2.
+- `startup.sh -m hardware`, plus an `-x "nav2:=true"` launch-argument
+  passthrough.
+- `teleop_twist_keyboard` added to the image.
+
+Not done yet:
+
+- firmware config for the two servos (no firmware code change is needed);
+- N10 `/scan` (host driver first);
+- Nav2 on hardware (needs `/scan` and a real map);
+- the plugin/kinematics refactor, deliberately deferred.

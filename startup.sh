@@ -25,11 +25,14 @@ Usage: $0 [options]
   -v PATH       Local ROS workspace (default: <script dir>/nav2_ws)
   -d PATH       Host temporary directory (default: /tmp)
   -b PATH       Container build context (default: <script dir>/mycontainer)
-  -m MODE       preview, sim, agent, or demo (default: preview)
+  -m MODE       preview, sim, agent, demo, or hardware (default: preview)
+  -x ARGS       Extra ros2 launch arguments, e.g. -x "nav2:=true"
 EOF
 }
 
-while getopts ":hfi:t:p:l:v:d:b:m:" opt; do
+extra_args=""
+
+while getopts ":hfi:t:p:l:v:d:b:m:x:" opt; do
     case "$opt" in
         h) usage; exit 0 ;;
         f) force_rebuild=true ;;
@@ -41,6 +44,7 @@ while getopts ":hfi:t:p:l:v:d:b:m:" opt; do
         d) temp_path="$OPTARG" ;;
         b) dockerfile_path="$OPTARG" ;;
         m) mode="$OPTARG" ;;
+        x) extra_args="$OPTARG" ;;
         :) echo "Option -$OPTARG requires an argument" >&2; usage >&2; exit 2 ;;
         \?) echo "Invalid option: -$OPTARG" >&2; usage >&2; exit 2 ;;
     esac
@@ -51,8 +55,8 @@ command -v podman >/dev/null 2>&1 || { echo "podman is required" >&2; exit 1; }
 [[ -f "$dockerfile_path/Dockerfile" ]] || { echo "Dockerfile not found: $dockerfile_path/Dockerfile" >&2; exit 1; }
 [[ "$agent_port" =~ ^[0-9]+$ ]] || { echo "Port must be numeric: $agent_port" >&2; exit 2; }
 case "$mode" in
-    preview|sim|agent|demo) ;;
-    *) echo "Mode must be preview, sim, agent, or demo" >&2; exit 2 ;;
+    preview|sim|agent|demo|hardware) ;;
+    *) echo "Mode must be preview, sim, agent, demo, or hardware" >&2; exit 2 ;;
 esac
 
 image="$image_name:$tag_name"
@@ -105,6 +109,14 @@ if [[ "$mode" == "sim" ]]; then
     launch_file="simulation_launch.py"
 elif [[ "$mode" == "demo" ]]; then
     launch_file="nav2_demo_launch.py"
+elif [[ "$mode" == "hardware" ]]; then
+    launch_file="hardware_launch.py"
+fi
+
+launch_command="ros2 launch /root/nav2_ws/launch/$launch_file"
+if [[ -n "$extra_args" ]]; then
+    read -r -a extra_launch_args <<< "$extra_args"
+    launch_command+=" ${extra_launch_args[*]}"
 fi
 
 exec_args=()
@@ -114,4 +126,4 @@ fi
 # Do not use exec here: the EXIT trap must still run so the detached agent
 # container is stopped when the launch process ends.
 podman exec "${exec_args[@]}" "$container_id" bash -lc \
-    "source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && ros2 launch /root/nav2_ws/launch/$launch_file"
+    "source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && $launch_command"

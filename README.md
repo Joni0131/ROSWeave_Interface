@@ -23,12 +23,17 @@ The script resolves its files relative to its own location, so it can be invoked
 ./startup.sh -m sim
 ./startup.sh -m agent
 ./startup.sh -m demo
+./startup.sh -m hardware
 ```
 
 - `preview` starts the micro-ROS agent, robot state publishers, and RViz.
 - `sim` starts the agent, Gazebo with the demo room, the simulated car, and bridges `/clock`, `/cmd_vel`, `/odom`, and `/scan`. The odometry is converted into the `odom -> base_footprint` transform.
 - `agent` starts only the micro-ROS agent and follows its logs.
 - `demo` starts the micro-ROS agent, Gazebo with the demo room, the simulated car, RViz, and the Nav2 navigation stack with a pre-built map.
+- `hardware` starts the agent, `robot_state_publisher` with the same `target_car.xacro`, the hardware bridge, and RViz. It talks to the real ESP32 and does not start Gazebo.
+
+Any launch argument can be passed through with `-x`, for example
+`./startup.sh -m hardware -x "nav2:=true"`.
 
 Force an image rebuild after changing the Dockerfile:
 
@@ -70,9 +75,68 @@ podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) ba
   'source /opt/ros/jazzy/setup.bash && timeout 5 ros2 run tf2_ros tf2_echo odom base_link'
 ```
 
-## Hardware integration
+## Hardware mode
 
-The simulation above is self-contained and never talks to the ESP32. The plan
-for making it compatible with the ROSWeave firmware (capability contract,
-Ackermann kinematics, robot-model upload, range-sensor navigation, and open
-questions) is recorded in [`docs/README.md`](docs/README.md).
+`hardware` runs the real car with the same model, topics, and frames as the
+demo. The bridge in `nav2_ws/hardware_bridge.py` turns `/cmd_vel` into the
+ROSWeave servo topics and publishes `/odom`, `/joint_states`, and
+`odom -> base_footprint`, so Nav2 and RViz do not need to change.
+
+The firmware config needs two `Servo` components and must use agent port
+`9999`:
+
+| Component | `type` | `jointName` | Topics |
+|---|---|---|---|
+| `steer` | `SG90_180` | `front_left_steer_joint` | `/steer_target`, `/steer_info` |
+| `drive` | `SG90_360` | `rear_left_wheel_joint` | `/drive_target`, `/drive_info` |
+
+Geometry and servo signs are in `nav2_ws/config/hardware_bridge.yaml`; they
+must match `urdf_modle/target_car.xacro`. If a servo is mounted mirrored, flip
+`steer_sign` or `drive_sign`; if the steering is off-centre, adjust
+`steer_center`; if the linkage is not 1:1, adjust `steer_ratio`.
+
+First bring-up (teleop, no map or lidar needed):
+
+```bash
+./startup.sh -f -m hardware
+```
+
+`-f` rebuilds the image once, because the Dockerfile now installs
+`teleop_twist_keyboard`. In another shell, publish a slow forward command:
+
+```bash
+podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) bash -lc \
+  'source /opt/ros/jazzy/setup.bash && ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.15}}"'
+```
+
+For manual driving, run `ros2 run teleop_twist_keyboard teleop_twist_keyboard`
+inside the container. Check the contract:
+
+```bash
+podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) bash -lc \
+  'source /opt/ros/jazzy/setup.bash && ros2 topic echo /joint_states --once'
+
+podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) bash -lc \
+  'source /opt/ros/jazzy/setup.bash && ros2 topic echo /odom --once'
+
+podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) bash -lc \
+  'source /opt/ros/jazzy/setup.bash && timeout 5 ros2 run tf2_ros tf2_echo odom base_footprint'
+```
+
+The bridge stops the drive after `cmd_vel_timeout` (0.5 s) without a command.
+It integrates the *commanded* speed, so odometry drifts; AMCL with the N10
+corrects `map -> odom` once `/scan` exists.
+
+Two calibrations matter for odometry: set the firmware `maxSpeed` to the wheel
+speed reached at full PWM, and tune `odom_scale` by driving a measured
+straight line. A wrong `maxSpeed` scales every distance.
+
+Nav2 is opt-in because it needs `/scan` and a map:
+
+```bash
+./startup.sh -m hardware -x "nav2:=true"
+```
+
+The full compatibility plan (capability contract, Ackermann kinematics,
+robot-model upload, and N10 on the ESP32) is in
+[`docs/README.md`](docs/README.md).
