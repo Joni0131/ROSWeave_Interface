@@ -69,3 +69,10 @@ podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) ba
 podman exec -it $(podman ps -q --filter ancestor=ros_weave:latest | head -n1) bash -lc \
   'source /opt/ros/jazzy/setup.bash && timeout 5 ros2 run tf2_ros tf2_echo odom base_link'
 ```
+
+## Hardware integration
+
+The simulation above is self-contained and never talks to the ESP32. The plan
+for making it compatible with the ROSWeave firmware (capability contract,
+Ackermann kinematics, robot-model upload, range-sensor navigation, and open
+questions) is recorded in [`docs/README.md`](docs/README.md).
