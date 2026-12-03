@@ -1,0 +1,418 @@
+<?xml version="1.0"?>
+<!--
+  target_car.xacro - concrete kinematic model of the target RC car.
+
+  Units: metres, radians.
+  Frame convention: +x forward, +y left, +z up.
+
+    base_footprint : on the ground, x = 0 at the wheelbase midpoint,
+                     y = 0 on the centreline (no inertia, fixed root)
+    base_link      : centre of the body box, fixed to base_footprint
+    laser_link     : at the N10 scan plane (NOT at the sensor base)
+
+  Measurements (2026-12-02):
+    wheel diameter ................ 70 mm
+    wheel width ................... 27.2 mm
+    clear gap between wheels ...... 127.5 mm   (one axle, inner faces)
+    wheelbase (axle to axle) ...... 260 mm
+    body front overhang ........... 21.6 mm    (ahead of front tyre)
+    body rear overhang ............ 39.2 mm    (behind rear tyre)
+    overall height ................ 136 mm
+    overall width incl. wheels .... 182 mm
+    ground clearance .............. 31 mm
+    max steer ..................... 30 deg (temporary, tune later)
+    N10 scan plane ................ 61 mm above roof (197 mm above ground)
+    N10 position .................. 210 mm forward of body rear edge,
+                                    centred left-right
+
+  Cross-check:
+    track (wheel centre to centre) = 127.5 + 27.2        = 154.7 mm
+    overall width                  = 154.7 + 27.2        = 181.9 mm
+    -> matches the measured 182 mm, so the track interpretation is correct.
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro" name="target_car">
+
+  <!-- ===================== measured parameters ===================== -->
+  <xacro:property name="wheel_radius"   value="0.035"/>   <!-- 70 mm dia -->
+  <xacro:property name="wheel_width"    value="0.0272"/>  <!-- 27.2 mm -->
+  <xacro:property name="track_inner"    value="0.1275"/>  <!-- clear gap -->
+  <xacro:property name="wheelbase"      value="0.260"/>
+  <xacro:property name="front_overhang" value="0.0216"/>
+  <xacro:property name="rear_overhang"  value="0.0392"/>
+  <xacro:property name="overall_height" value="0.136"/>
+
+  <!-- ===================== derived parameters ===================== -->
+  <xacro:property name="track"       value="${track_inner + wheel_width}"/> <!-- 0.1547 -->
+  <xacro:property name="body_width"  value="${track_inner}"/>               <!-- 0.1275 -->
+  <xacro:property name="body_length"
+      value="${wheelbase + 2*wheel_radius + front_overhang + rear_overhang}"/> <!-- 0.3908 -->
+  <xacro:property name="body_front_x"
+      value="${wheelbase/2 + wheel_radius + front_overhang}"/>               <!--  0.1866 -->
+  <xacro:property name="body_rear_x"
+      value="${-wheelbase/2 - wheel_radius - rear_overhang}"/>               <!-- -0.2042 -->
+  <xacro:property name="body_center_x"
+      value="${(body_front_x + body_rear_x)/2}"/>                            <!-- -0.0088 -->
+
+  <!-- ===================== assumptions / TODO ===================== -->
+  <!-- Measured 2026-12-02: chassis underside above the ground. -->
+  <xacro:property name="ground_clearance" value="0.031"/>
+  <xacro:property name="body_height" value="${overall_height - ground_clearance}"/>
+
+  <!-- Front wheel angle at full steering lock: 30 deg for now, tune later. -->
+  <xacro:property name="max_steer" value="${30*pi/180}"/>
+  <!-- In an Ackermann pair the inner wheel steers slightly more than the
+       vehicle-level steer angle. Give the joint a little mechanical margin;
+       the Gazebo plugin still clamps the vehicle command to max_steer. -->
+  <xacro:property name="steer_joint_limit" value="${max_steer + 2*pi/180}"/>
+
+  <!-- TODO: weigh the car. These only affect inertia, not the kinematics. -->
+  <xacro:property name="chassis_mass" value="1.5"/>
+  <xacro:property name="wheel_mass"   value="0.10"/>
+  <xacro:property name="steer_mass"   value="0.02"/>
+
+  <!-- N10 physical size. N10/N10P is approx. dia 52 mm x 36.1 mm high.
+       Verify against your unit and the printed mount. -->
+  <xacro:property name="n10_diameter"    value="0.052"/>
+  <xacro:property name="n10_height"      value="0.0361"/>
+  <!-- TODO: height of the laser aperture above the N10 base (estimate 30 mm). -->
+  <xacro:property name="n10_scan_offset" value="0.030"/>
+
+  <!-- ===================== N10 MOUNT POSE (measured) ===================== -->
+  <!-- Sensor centre is 210 mm forward of the body rear edge:
+       body_rear_x = -0.2042 m  ->  n10_x = +0.0058 m.
+       Relative to the rear axle centre that is 135.8 mm. -->
+  <xacro:property name="n10_x_from_rear_axle" value="0.1358"/>
+  <!-- Centred left-right. -->
+  <xacro:property name="n10_y" value="0.0"/>
+  <!-- Scan plane is 61 mm above the 136 mm roof top -> 197 mm above ground. -->
+  <xacro:property name="n10_scan_z" value="0.197"/>
+  <!-- Angle-0 points forward. -->
+  <xacro:property name="n10_yaw" value="0.0"/>
+
+  <!-- ===================== derived frame offsets ===================== -->
+  <xacro:property name="n10_x"       value="${n10_x_from_rear_axle - wheelbase/2}"/>
+  <xacro:property name="z_base_link" value="${ground_clearance + body_height/2}"/>
+  <xacro:property name="z_wheel"     value="${wheel_radius - z_base_link}"/>
+
+  <!-- Split the body so the steered front wheels cannot hit it. The lower
+       chassis is narrow enough to clear the wheel corners at full lock; the
+       upper body starts just above the wheel tops.
+
+       A wheel steered by delta reaches inboard to
+         track/2 - (wheel_radius*sin(delta) + wheel_width/2*cos(delta)).
+       With a 6 mm margin this is the widest safe lower chassis. -->
+  <xacro:property name="upper_body_bottom_z"
+      value="${2*wheel_radius + 0.002}"/> <!-- 2 mm above the wheel top -->
+  <xacro:property name="lower_body_height"
+      value="${upper_body_bottom_z - ground_clearance}"/>
+  <xacro:property name="upper_body_height"
+      value="${overall_height - upper_body_bottom_z}"/>
+  <xacro:property name="wheel_inner_y_steered"
+      value="${track/2 - (wheel_radius*sin(steer_joint_limit) + wheel_width/2*cos(steer_joint_limit))}"/>
+  <xacro:property name="chassis_width"
+      value="${2*(wheel_inner_y_steered - 0.006)}"/>
+  <xacro:property name="lower_body_center_z"
+      value="${(ground_clearance + upper_body_bottom_z)/2 - z_base_link}"/>
+  <xacro:property name="upper_body_center_z"
+      value="${(upper_body_bottom_z + overall_height)/2 - z_base_link}"/>
+
+  <!-- Visual standoff from the roof up to the N10 base. This assumes the
+       scan plane is n10_scan_offset above the sensor base. -->
+  <xacro:property name="roof_z"              value="${overall_height}"/>
+  <xacro:property name="n10_base_z"          value="${n10_scan_z - n10_scan_offset}"/>
+  <xacro:property name="n10_standoff_height" value="${n10_base_z - roof_z}"/>
+  <xacro:property name="n10_mount_radius"    value="0.015"/>
+
+  <!-- ===================== inertia helpers ===================== -->
+  <xacro:macro name="box_inertia" params="m w d h x:=0 y:=0 z:=0">
+    <inertial>
+      <mass value="${m}"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <inertia ixx="${(1.0/12.0)*m*(h*h + w*w)}" ixy="0.0" ixz="0.0"
+               iyy="${(1.0/12.0)*m*(d*d + h*h)}" iyz="0.0"
+               izz="${(1.0/12.0)*m*(d*d + w*w)}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Cylinder whose axis is +z. -->
+  <xacro:macro name="cylinder_inertia_z" params="m r h z:=0">
+    <inertial>
+      <mass value="${m}"/>
+      <origin xyz="0 0 ${z}" rpy="0 0 0"/>
+      <inertia ixx="${(1.0/12.0)*m*(3*r*r + h*h)}" ixy="0.0" ixz="0.0"
+               iyy="${(1.0/12.0)*m*(3*r*r + h*h)}" iyz="0.0"
+               izz="${(1.0/2.0)*m*r*r}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Cylinder whose axis is +y (wheels). The origin rotation puts the
+       cylinder axis on the link's y axis. -->
+  <xacro:macro name="cylinder_inertia_y" params="m r h">
+    <inertial>
+      <mass value="${m}"/>
+      <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+      <inertia ixx="${(1.0/12.0)*m*(3*r*r + h*h)}" ixy="0.0" ixz="0.0"
+               iyy="${(1.0/2.0)*m*r*r}" iyz="0.0"
+               izz="${(1.0/12.0)*m*(3*r*r + h*h)}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- ===================== robot ===================== -->
+  <xacro:macro name="target_car" params="prefix=''">
+
+    <!-- Ground projection / Nav2 footprint root. -->
+    <link name="${prefix}base_footprint"/>
+
+    <!-- Two boxes: a narrow lower chassis that clears the steered wheels,
+         and the wide body shell above the wheel tops. The single inertial
+         below still uses the overall bounding box. -->
+    <link name="${prefix}base_link">
+      <visual name="${prefix}lower_body_visual">
+        <origin xyz="${body_center_x} 0 ${lower_body_center_z}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${body_length} ${chassis_width} ${lower_body_height}"/>
+        </geometry>
+        <material name="BodyBlue">
+          <color rgba="0.20 0.35 0.75 1.0"/>
+        </material>
+      </visual>
+      <visual name="${prefix}upper_body_visual">
+        <origin xyz="${body_center_x} 0 ${upper_body_center_z}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${body_length} ${body_width} ${upper_body_height}"/>
+        </geometry>
+        <material name="BodyBlue">
+          <color rgba="0.20 0.35 0.75 1.0"/>
+        </material>
+      </visual>
+      <collision name="${prefix}lower_body_collision">
+        <origin xyz="${body_center_x} 0 ${lower_body_center_z}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${body_length} ${chassis_width} ${lower_body_height}"/>
+        </geometry>
+      </collision>
+      <collision name="${prefix}upper_body_collision">
+        <origin xyz="${body_center_x} 0 ${upper_body_center_z}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${body_length} ${body_width} ${upper_body_height}"/>
+        </geometry>
+      </collision>
+      <xacro:box_inertia m="${chassis_mass}" w="${body_width}"
+                         d="${body_length}" h="${body_height}"
+                         x="${body_center_x}"/>
+    </link>
+
+    <joint name="${prefix}base_footprint_joint" type="fixed">
+      <parent link="${prefix}base_footprint"/>
+      <child link="${prefix}base_link"/>
+      <origin xyz="0 0 ${z_base_link}" rpy="0 0 0"/>
+    </joint>
+
+    <!-- N10 lidar. laser_link sits at the scan plane, so the visual is
+         shifted down by n10_scan_offset. -->
+    <link name="${prefix}laser_link">
+      <visual>
+        <origin xyz="0 0 ${-n10_scan_offset + n10_height/2}" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${n10_diameter/2}" length="${n10_height}"/>
+        </geometry>
+        <material name="SensorBlack">
+          <color rgba="0.08 0.08 0.08 1.0"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 ${-n10_scan_offset + n10_height/2}" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${n10_diameter/2}" length="${n10_height}"/>
+        </geometry>
+      </collision>
+      <!-- Simple standoff from the roof to the sensor base. Replace with the
+           real 3D-printed mount shape if you have one. -->
+      <visual name="${prefix}n10_standoff_visual">
+        <origin xyz="0 0 ${-n10_scan_offset - n10_standoff_height/2}" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${n10_mount_radius}" length="${n10_standoff_height}"/>
+        </geometry>
+        <material name="MountGrey">
+          <color rgba="0.35 0.35 0.35 1.0"/>
+        </material>
+      </visual>
+      <collision name="${prefix}n10_standoff_collision">
+        <origin xyz="0 0 ${-n10_scan_offset - n10_standoff_height/2}" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${n10_mount_radius}" length="${n10_standoff_height}"/>
+        </geometry>
+      </collision>
+      <xacro:cylinder_inertia_z m="0.10" r="${n10_diameter/2}" h="${n10_height}"
+                                z="${-n10_scan_offset + n10_height/2}"/>
+    </link>
+
+    <joint name="${prefix}laser_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}laser_link"/>
+      <origin xyz="${n10_x} ${n10_y} ${n10_scan_z - z_base_link}"
+              rpy="0 0 ${n10_yaw}"/>
+    </joint>
+
+    <!-- A wheel: cylinder with its axis along the link's y axis. -->
+    <xacro:macro name="wheel_link" params="name">
+      <link name="${name}">
+        <visual>
+          <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+          <geometry>
+            <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+          </geometry>
+          <material name="TyreBlack">
+            <color rgba="0.05 0.05 0.05 1.0"/>
+          </material>
+        </visual>
+        <collision>
+          <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+          <geometry>
+            <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+          </geometry>
+        </collision>
+        <xacro:cylinder_inertia_y m="${wheel_mass}" r="${wheel_radius}"
+                                  h="${wheel_width}"/>
+      </link>
+      <!-- Higher tyre friction so the car tracks a commanded curve instead of
+           sliding wide when it turns or reverses. -->
+      <gazebo reference="${name}">
+        <mu1>1.3</mu1>
+        <mu2>1.3</mu2>
+      </gazebo>
+    </xacro:macro>
+
+    <!-- ================ front left: steer + wheel ================ -->
+    <link name="${prefix}front_left_steer_link">
+      <xacro:box_inertia m="${steer_mass}" w="0.02" d="0.02" h="0.02"/>
+    </link>
+    <joint name="${prefix}front_left_steer_joint" type="revolute">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}front_left_steer_link"/>
+      <origin xyz="${wheelbase/2} ${track/2} ${z_wheel}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-steer_joint_limit}" upper="${steer_joint_limit}"
+             effort="10.0" velocity="5.0"/>
+    </joint>
+    <xacro:wheel_link name="${prefix}front_left_wheel_link"/>
+    <joint name="${prefix}front_left_wheel_joint" type="continuous">
+      <parent link="${prefix}front_left_steer_link"/>
+      <child link="${prefix}front_left_wheel_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <!-- Explicit effort/velocity: URDF continuous joints without a limit
+           convert to an SDF joint that cannot drive the wheel. -->
+      <limit effort="10.0" velocity="50.0"/>
+    </joint>
+
+    <!-- ================ front right: steer + wheel ================ -->
+    <link name="${prefix}front_right_steer_link">
+      <xacro:box_inertia m="${steer_mass}" w="0.02" d="0.02" h="0.02"/>
+    </link>
+    <joint name="${prefix}front_right_steer_joint" type="revolute">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}front_right_steer_link"/>
+      <origin xyz="${wheelbase/2} ${-track/2} ${z_wheel}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-steer_joint_limit}" upper="${steer_joint_limit}"
+             effort="10.0" velocity="5.0"/>
+    </joint>
+    <xacro:wheel_link name="${prefix}front_right_wheel_link"/>
+    <joint name="${prefix}front_right_wheel_joint" type="continuous">
+      <parent link="${prefix}front_right_steer_link"/>
+      <child link="${prefix}front_right_wheel_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="10.0" velocity="50.0"/>
+    </joint>
+
+    <!-- ================ rear left: driven wheel ================ -->
+    <xacro:wheel_link name="${prefix}rear_left_wheel_link"/>
+    <joint name="${prefix}rear_left_wheel_joint" type="continuous">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}rear_left_wheel_link"/>
+      <origin xyz="${-wheelbase/2} ${track/2} ${z_wheel}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="10.0" velocity="50.0"/>
+    </joint>
+
+    <!-- ================ rear right: driven wheel ================ -->
+    <xacro:wheel_link name="${prefix}rear_right_wheel_link"/>
+    <joint name="${prefix}rear_right_wheel_joint" type="continuous">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}rear_right_wheel_link"/>
+      <origin xyz="${-wheelbase/2} ${-track/2} ${z_wheel}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="10.0" velocity="50.0"/>
+    </joint>
+
+    <!-- ================ Gazebo: Ackermann drive ================ -->
+    <gazebo>
+      <plugin filename="gz-sim-ackermann-steering-system"
+              name="gz::sim::systems::AckermannSteering">
+        <left_joint>${prefix}rear_left_wheel_joint</left_joint>
+        <right_joint>${prefix}rear_right_wheel_joint</right_joint>
+        <left_steering_joint>${prefix}front_left_steer_joint</left_steering_joint>
+        <right_steering_joint>${prefix}front_right_steer_joint</right_steering_joint>
+        <wheel_base>${wheelbase}</wheel_base>
+        <wheel_separation>${track}</wheel_separation>
+        <kingpin_width>${track}</kingpin_width>
+        <steering_limit>${max_steer}</steering_limit>
+        <!-- The plugin drives the steering joints with a P velocity loop.
+             The default gain of 1.0 needs ~0.5 s to reach full lock, so the
+             car travels ~0.26 m at 0.5 m/s before it starts turning and
+             overshoots every corner. 5.0 cuts that to ~0.1 s. -->
+        <steer_p_gain>5.0</steer_p_gain>
+        <wheel_radius>${wheel_radius}</wheel_radius>
+        <topic>/cmd_vel</topic>
+        <odom_topic>/odom</odom_topic>
+        <frame_id>odom</frame_id>
+        <child_frame_id>${prefix}base_footprint</child_frame_id>
+      </plugin>
+    </gazebo>
+
+    <!-- ================ Gazebo: N10 stand-in lidar ================ -->
+    <gazebo reference="${prefix}laser_link">
+      <!-- The sensor is named after the link so the LaserScan frame is
+           correct even if gz_frame_id is dropped by URDF->SDF conversion. -->
+      <sensor name="${prefix}laser_link" type="gpu_lidar">
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <visualize>true</visualize>
+        <topic>/scan</topic>
+        <gz_frame_id>${prefix}laser_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>720</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.141592653589793</min_angle>
+              <max_angle>3.141592653589793</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>1</samples>
+              <resolution>1</resolution>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.02</min>
+            <max>12.0</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+
+  </xacro:macro>
+
+  <xacro:target_car/>
+
+</robot>

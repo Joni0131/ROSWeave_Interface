@@ -51,7 +51,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'model',
-            default_value='/root/nav2_ws/urdf_modle/simple_car.xacro',
+            default_value='/root/nav2_ws/urdf_modle/target_car.xacro',
             description='Absolute path to the robot Xacro file',
         ),
         DeclareLaunchArgument(

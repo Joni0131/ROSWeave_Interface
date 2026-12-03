@@ -35,9 +35,9 @@ def generate_launch_description():
             '-file',
             generated_model,
             '-name',
-            'simple_pickup',
+            'target_car',
             '-z',
-            '0.055',
+            '0.02',
         ],
         output='screen',
     )
@@ -65,7 +65,7 @@ def generate_launch_description():
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
             '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
             # odom_tf_publisher.py turns /odom into odom -> base_footprint.
-            # Gazebo's DiffDrive publishes its TF on /model/simple_pickup/tf,
+            # Gazebo's Ackermann plugin publishes its TF on /model/target_car/tf,
             # not /tf, so bridging /tf would only create a dead bridge.
         ],
         output='screen',
@@ -74,12 +74,12 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'model',
-            default_value='/root/nav2_ws/urdf_modle/simple_car.xacro',
+            default_value='/root/nav2_ws/urdf_modle/target_car.xacro',
             description='Absolute path to the Xacro model',
         ),
         DeclareLaunchArgument(
             'generated_model',
-            default_value='/tmp/simple_car.generated.sdf',
+            default_value='/tmp/target_car.generated.sdf',
             description='Path for the expanded SDF model',
         ),
         DeclareLaunchArgument(
