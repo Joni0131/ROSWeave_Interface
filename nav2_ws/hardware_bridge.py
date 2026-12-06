@@ -54,6 +54,13 @@ class HardwareBridge(Node):
         self.steer_center = self.declare_parameter('steer_center', math.pi / 2.0).value
         self.steer_sign = self.declare_parameter('steer_sign', 1.0).value
         self.drive_sign = self.declare_parameter('drive_sign', 1.0).value
+        # The firmware maps /drive_target linearly onto its generic 544-2400 us
+        # range, while a real continuous servo uses a narrower band (about
+        # 1500 us stop and 2250 us full speed for an SG90).  These two values
+        # translate a wheel speed (rad/s) into the firmware target that yields
+        # the correct pulse, so the firmware stays generic.
+        self.drive_center = self.declare_parameter('drive_center', 0.0).value
+        self.drive_scale = self.declare_parameter('drive_scale', 1.0).value
         # Servo horn angle / wheel angle. 1.0 if the linkage is 1:1.
         self.steer_ratio = self.declare_parameter('steer_ratio', 1.0).value
 
@@ -246,8 +253,9 @@ class HardwareBridge(Node):
         self.steer_pub.publish(steer)
 
         drive = Float64()
+        wheel_speed = self.linear_velocity / self.wheel_radius
         drive.data = clamp(
-            self.drive_sign * self.linear_velocity / self.wheel_radius,
+            self.drive_center + self.drive_sign * self.drive_scale * wheel_speed,
             -self.max_wheel_rad_s, self.max_wheel_rad_s)
         self.drive_pub.publish(drive)
 

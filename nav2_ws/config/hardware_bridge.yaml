@@ -9,7 +9,7 @@ hardware_bridge:
     wheelbase: 0.260          # axle to axle, metres
     wheel_radius: 0.035       # 70 mm wheel, metres
     max_steer: 0.5236         # 30 deg, radians
-    max_wheel_rad_s: 8.0      # clamp; set to the real speed at full PWM
+    max_wheel_rad_s: 2.86      # clamp; set to the real speed at full PWM
     odom_scale: 1.0           # calibrate over a measured straight-line distance
 
     # ---- servo mapping ----
@@ -17,6 +17,16 @@ hardware_bridge:
     steer_sign: 1.0           # use -1.0 if the steering servo is mirrored
     drive_sign: 1.0           # use -1.0 if the drive servo spins the wrong way
     steer_ratio: 1.0          # servo horn angle / wheel angle (calibrate)
+
+    # ---- drive pulse calibration ----
+    # The firmware maps /drive_target linearly onto its generic 544-2400 us
+    # range.  A continuous SG90 stops near 1500 us and reaches full speed near
+    # 2250 us, so translate wheel speed -> firmware target with:
+    #   target = drive_center + drive_sign * drive_scale * (v / wheel_radius)
+    # drive_center = 28 us * maxSpeed / 928 us, with maxSpeed = max_wheel_rad_s.
+    # drive_scale  = 750 us (servo band) / 928 us (firmware band).
+    drive_center: 0.0863
+    drive_scale: 0.808
 
     # ---- ROSWeave topics ----
     cmd_vel_topic: /cmd_vel
