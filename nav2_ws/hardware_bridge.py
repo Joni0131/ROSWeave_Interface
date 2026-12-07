@@ -39,6 +39,25 @@ def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def interpolate(x: float, xs: list, ys: list) -> float:
+    """Piecewise-linear interpolation, with ``xs`` sorted ascending.
+
+    Values outside the table clamp to the nearest end point.
+    """
+    if x <= xs[0]:
+        return ys[0]
+    if x >= xs[-1]:
+        return ys[-1]
+    for index in range(1, len(xs)):
+        if x <= xs[index]:
+            span = xs[index] - xs[index - 1]
+            if span <= 0.0:
+                return ys[index]
+            t = (x - xs[index - 1]) / span
+            return ys[index - 1] + t * (ys[index] - ys[index - 1])
+    return ys[-1]
+
+
 class HardwareBridge(Node):
     def __init__(self):
         super().__init__('hardware_bridge')
@@ -61,8 +80,32 @@ class HardwareBridge(Node):
         # the correct pulse, so the firmware stays generic.
         self.drive_center = self.declare_parameter('drive_center', 0.0).value
         self.drive_scale = self.declare_parameter('drive_scale', 1.0).value
-        # Servo horn angle / wheel angle. 1.0 if the linkage is 1:1.
+        # Servo horn angle / wheel angle. 1.0 if the linkage is 1:1.  Only used
+        # when no steering table is configured.
         self.steer_ratio = self.declare_parameter('steer_ratio', 1.0).value
+
+        # Measured steering map.  The linkage is not linear: the servo arm
+        # sweeps ~140 deg while the wheels turn ~43 deg, so the response is a
+        # sine law (slow at the ends, fast in the middle).  Two parallel lists
+        # of (servo target rad, wheel angle deg) pairs describe it; positive
+        # wheel angle is left.  With at least two points this replaces
+        # steer_center / steer_sign / steer_ratio, and it encodes them all.
+        table_servo = self.declare_parameter('steer_table_servo', [0.0]).value
+        table_angle = self.declare_parameter('steer_table_angle', [0.0]).value
+        self.steer_table_valid = (
+            len(table_servo) == len(table_angle) and len(table_servo) >= 2)
+        if self.steer_table_valid:
+            pairs = [
+                (float(servo), float(angle))
+                for servo, angle in zip(table_servo, table_angle)]
+            # Command path: wheel angle (deg) -> servo target.
+            by_angle = sorted(pairs, key=lambda pair: pair[1])
+            self.steer_cmd_x = [angle for _, angle in by_angle]
+            self.steer_cmd_y = [servo for servo, _ in by_angle]
+            # Feedback path: servo target -> wheel angle (deg).
+            by_servo = sorted(pairs, key=lambda pair: pair[0])
+            self.steer_fb_x = [servo for servo, _ in by_servo]
+            self.steer_fb_y = [angle for _, angle in by_servo]
 
         # ROSWeave topics.
         cmd_vel_topic = self.declare_parameter('cmd_vel_topic', '/cmd_vel').value
@@ -92,7 +135,7 @@ class HardwareBridge(Node):
             raise ValueError('wheelbase and wheel_radius must be positive')
         if self.max_wheel_rad_s <= 0.0:
             raise ValueError('max_wheel_rad_s must be positive')
-        if self.steer_ratio <= 0.0:
+        if self.steer_ratio <= 0.0 and not self.steer_table_valid:
             raise ValueError('steer_ratio must be positive')
         publish_rate = max(1.0, float(publish_rate))
 
@@ -113,6 +156,7 @@ class HardwareBridge(Node):
         self.drive_measured = 0.0
         self.have_steer_info = False
         self.have_drive_info = False
+        self.drive_info_time = None
         self.warned_names = set()
         self.warned_in_place = False
         self.timed_out = False
@@ -137,6 +181,14 @@ class HardwareBridge(Node):
             f'wheel_radius={self.wheel_radius:.3f} m, '
             f'max_steer={math.degrees(self.max_steer):.1f} deg, '
             f'max_wheel_rad_s={self.max_wheel_rad_s:.1f}')
+        if self.steer_table_valid:
+            self.get_logger().info(
+                f'steering table: {len(self.steer_cmd_x)} points, '
+                f'{self.steer_cmd_x[0]:.1f}..{self.steer_cmd_x[-1]:.1f} deg')
+        else:
+            self.get_logger().info(
+                f'steering linear: center={self.steer_center:.3f}, '
+                f'sign={self.steer_sign:+.1f}, ratio={self.steer_ratio:.2f}')
 
     # ------------------------------------------------------------------
     # Subscribers
@@ -173,15 +225,23 @@ class HardwareBridge(Node):
         if message.position:
             # The firmware reports the absolute servo angle; convert it to a
             # joint angle relative to straight ahead.
-            self.steer_measured = (
-                self.steer_sign * (message.position[0] - self.steer_center)
-                / self.steer_ratio)
+            self.steer_measured = self._target_to_steer_angle(message.position[0])
         self._warn_about_name(message, self.steer_joint, 'steer')
 
     def drive_info_callback(self, message: JointState):
         self.have_drive_info = True
+        self.drive_info_time = self.get_clock().now()
         if message.velocity:
-            self.drive_measured = self.drive_sign * message.velocity[0]
+            # The firmware echoes the mapped drive target, not a true speed:
+            #   target = drive_center + drive_sign * drive_scale * wheel_speed
+            # Undo that so the odom can use the wheel speed the firmware is
+            # actually executing, which also carries its Wi-Fi arrival time.
+            raw = message.velocity[0]
+            if abs(self.drive_scale) > 1e-9:
+                self.drive_measured = (
+                    (raw - self.drive_center) / (self.drive_sign * self.drive_scale))
+            else:
+                self.drive_measured = self.drive_sign * raw
         self._warn_about_name(message, self.drive_joint, 'drive')
 
     def _warn_about_name(self, message: JointState, expected: str, kind: str):
@@ -206,7 +266,7 @@ class HardwareBridge(Node):
         self.last_tick_time = now
 
         self._apply_timeout(now)
-        self._integrate(dt)
+        self._integrate(dt, now)
         self._publish_commands()
         self._publish_odometry(now)
         self._publish_joint_states(now)
@@ -224,7 +284,7 @@ class HardwareBridge(Node):
             # Keep the steer angle: stopping with the wheels straight would
             # jerk the car if it is still rolling.
 
-    def _integrate(self, dt: float):
+    def _integrate(self, dt: float, now):
         if dt <= 0.0:
             return
         # A suspend/resume or a stalled process must not teleport the odom.
@@ -232,9 +292,14 @@ class HardwareBridge(Node):
         velocity = self.linear_velocity * self.odom_scale
         steer = self.steer_angle
         if self.use_feedback_odom:
-            # The firmware echoes the last command today, so this is only
-            # useful once the drive has real feedback.
-            if self.have_drive_info:
+            # Prefer the firmware's echoed command: it only changes when the
+            # target actually arrives, so the odom starts and stops with the
+            # car instead of with the bridge's own clock (Wi-Fi delay).
+            # Fall back to the commanded speed if the feedback goes stale.
+            fresh = (
+                self.have_drive_info and self.drive_info_time is not None
+                and (now - self.drive_info_time).nanoseconds * 1e-9 <= 0.5)
+            if fresh:
                 velocity = self.drive_measured * self.wheel_radius * self.odom_scale
             if self.have_steer_info:
                 steer = self.steer_measured
@@ -245,11 +310,24 @@ class HardwareBridge(Node):
         self.odom_yaw = normalize_angle(self.odom_yaw + self.yaw_rate * dt)
         self.wheel_angle += (velocity / self.wheel_radius) * dt
 
+    def _steer_angle_to_target(self, angle: float) -> float:
+        """Wheel angle (rad, +left) -> absolute servo target (rad)."""
+        if self.steer_table_valid:
+            return interpolate(
+                math.degrees(angle), self.steer_cmd_x, self.steer_cmd_y)
+        return self.steer_center + self.steer_sign * angle * self.steer_ratio
+
+    def _target_to_steer_angle(self, target: float) -> float:
+        """Absolute servo target (rad) -> wheel angle (rad, +left)."""
+        if self.steer_table_valid:
+            return math.radians(
+                interpolate(target, self.steer_fb_x, self.steer_fb_y))
+        return self.steer_sign * (target - self.steer_center) / self.steer_ratio
+
     def _publish_commands(self):
         steer = Float64()
         steer.data = clamp(
-            self.steer_center + self.steer_sign * self.steer_angle * self.steer_ratio,
-            0.0, math.pi)
+            self._steer_angle_to_target(self.steer_angle), 0.0, math.pi)
         self.steer_pub.publish(steer)
 
         drive = Float64()

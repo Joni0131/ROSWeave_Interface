@@ -17,6 +17,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
@@ -28,6 +29,17 @@ def generate_launch_description():
     map_file = LaunchConfiguration('map')
     params_file = LaunchConfiguration('params_file')
     use_sim_time = LaunchConfiguration('use_sim_time')
+
+    # The real car tops out near 0.09 m/s.  Override the speed limit only for
+    # the hardware launch; the shared sim config keeps its faster demo values.
+    nav2_params = RewrittenYaml(
+        source_file=params_file,
+        param_rewrites={
+            'vx_max': '0.09',
+            'vx_min': '-0.09',
+        },
+        convert_types=True,
+    )
 
     robot_description = ParameterValue(Command(['xacro ', model]), value_type=str)
 
@@ -71,7 +83,7 @@ def generate_launch_description():
         launch_arguments={
             'map': map_file,
             'use_sim_time': use_sim_time,
-            'params_file': params_file,
+            'params_file': nav2_params,
             # hardware_launch already starts RViz; avoid a second window.
             'use_rviz': 'false',
         }.items(),

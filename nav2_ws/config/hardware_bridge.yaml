@@ -8,15 +8,28 @@ hardware_bridge:
     # ---- geometry (target_car.xacro) ----
     wheelbase: 0.260          # axle to axle, metres
     wheel_radius: 0.035       # 70 mm wheel, metres
-    max_steer: 0.5236         # 30 deg, radians
+    max_steer: 0.3316         # 19 deg: smallest measured lock (20 deg) minus 1 deg margin
     max_wheel_rad_s: 2.86      # clamp; set to the real speed at full PWM
-    odom_scale: 1.0           # calibrate over a measured straight-line distance
+    odom_scale: 0.865         # actual 0.91/0.775 m vs odom 1.040/0.906 m at 0.09 m/s (0.875, 0.855)
 
-    # ---- servo mapping ----
-    steer_center: 1.5707963   # SG90_180 centre = 90 deg = pi/2
-    steer_sign: 1.0           # use -1.0 if the steering servo is mirrored
+    # ---- steering calibration (measured 2026-12-07) ----
+    # The linkage is nonlinear and asymmetric: the servo sweeps ~141 deg for
+    # ~43 deg of wheel travel.  The left side is nearly linear (~2.9:1); the
+    # right side flattens near the stop.  The bridge interpolates this
+    # measured table instead of assuming one ratio:
+    #   steer_table_servo  absolute /steer_target in rad
+    #   steer_table_angle  resulting wheel angle in deg, + = left
+    steer_table_servo: [0.40, 1.09, 1.59, 2.09, 2.87]
+    steer_table_angle: [23.0, 10.0, 0.0, -11.0, -20.0]
+    # 1.09 was first read as 17 deg; static (wheels up) and driving tests
+    # both gave 10 deg, so the earlier reading was the outlier.
+
+    # Linear fallback, used only if the table has fewer than two points.
+    steer_center: 1.59        # /steer_target where the wheels point straight
+    steer_sign: -1.0          # positive steer angle must turn left
+    steer_ratio: 2.05         # servo target rad per wheel rad
+
     drive_sign: 1.0           # use -1.0 if the drive servo spins the wrong way
-    steer_ratio: 1.0          # servo horn angle / wheel angle (calibrate)
 
     # ---- drive pulse calibration ----
     # The firmware maps /drive_target linearly onto its generic 544-2400 us
@@ -48,4 +61,4 @@ hardware_bridge:
     # ---- behaviour ----
     publish_rate: 20.0        # Hz, odom + joint states + command refresh
     cmd_vel_timeout: 0.5      # seconds without /cmd_vel before the drive stops
-    use_feedback_odom: false  # true only when the drive has real feedback
+    use_feedback_odom: true   # integrate the firmware's echoed command, so Wi-Fi delay does not inflate odom

@@ -58,8 +58,9 @@
   <xacro:property name="ground_clearance" value="0.031"/>
   <xacro:property name="body_height" value="${overall_height - ground_clearance}"/>
 
-  <!-- Front wheel angle at full steering lock: 30 deg for now, tune later. -->
-  <xacro:property name="max_steer" value="${30*pi/180}"/>
+  <!-- Front wheel angle at full steering lock: measured 20 deg right /
+       23 deg left; use the smaller side minus margin. -->
+  <xacro:property name="max_steer" value="${19.0*pi/180}"/>
   <!-- In an Ackermann pair the inner wheel steers slightly more than the
        vehicle-level steer angle. Give the joint a little mechanical margin;
        the Gazebo plugin still clamps the vehicle command to max_steer. -->
