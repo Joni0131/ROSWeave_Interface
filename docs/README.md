@@ -4,17 +4,30 @@ Working notes for the next session. This file records the decisions made so
 far, the current repo state, and the open questions that still need answers
 before implementation.
 
-Date: 2026-11-30 (updated 2026-12-02: N10 on ROSWeave)
+Date: 2026-11-30 (updated 2026-12-07: hardware calibration, SLAM, Nav2,
+frontier exploration)
 
 ## Repo state at time of writing
 
 | Repo | Branch | HEAD | Notes |
 |---|---|---|---|
-| `ROSWeave_Interface` | `apply-feedback` | `21d2fba` | `demo` mode runs the Gazebo + Nav2 demo. No `ros_weave:latest` image built locally. |
+| `ROSWeave_Interface` | `adapter-development` | current | Hardware bridge calibrated; sim demo runs SLAM + Nav2 + `explore_lite`. |
 | `ROSWeave` | `feedback-and-standard-messages` | `17a81d7` | Firmware already publishes standard ROS 2 messages. |
 
-The `demo` mode (`./startup.sh -m demo`) only drives Gazebo. It never talks to
-the ESP32, so a separate `hardware` mode is required.
+`startup.sh` modes:
+
+| Mode | What it starts | Talks to the ESP32? |
+|---|---|---|
+| `preview` | URDF + `robot_state_publisher` + RViz | no |
+| `sim` | Gazebo + bridge, no Nav2 | no |
+| `agent` | micro-ROS agent only | yes (transport) |
+| `demo` | Gazebo + RViz + Nav2 (static map) | no |
+| `explore` | Gazebo + RViz + SLAM + Nav2 + `explore_lite` | no |
+| `hardware` | robot model + hardware bridge + RViz, optional Nav2 | yes |
+
+`demo` and `explore` never talk to the ESP32; use `hardware` for the real car.
+`explore` is just `demo` with `slam:=true explore:=true`, so it exercises the
+same stack the car will run once `/scan` exists.
 
 ## Goal
 
@@ -760,24 +773,41 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
 9. Map/world alignment: in RViz the laser scan edges must lie on the map's
    block and wall cells. A one-cell offset means `demo_world.sdf` and
    `maps/map.pgm` disagree and AMCL will drift.
+10. Online SLAM: `./startup.sh -m explore` shows `/map` growing, and
+    `ros2 run tf2_tools view_frames` shows `map -> odom -> base_footprint`.
+11. Frontier exploration: red/green spheres appear on `/explore/frontiers`,
+    the car drives to the red one, and it reports "no frontiers" once the
+    demo room is fully mapped.
+12. Hardware parity: the same `slam:=true explore:=true` arguments behave the
+    same on `-m hardware` once `/scan` exists.
 
 ## Relevant files
 
 - `startup.sh` - modes, container launch, agent port.
 - `nav2_ws/launch/simulation_launch.py` - Gazebo, bridge, odom TF.
-- `nav2_ws/launch/nav2_demo_launch.py` - sim + RViz + Nav2.
+- `nav2_ws/launch/nav2_demo_launch.py` - sim + RViz + Nav2; `slam:=true`
+  swaps the static map for `slam_toolbox`, `explore:=true` adds the explorer.
 - `nav2_ws/launch/preview_launch.py` - robot_state_publisher, joint state
   publisher, RViz.
 - `nav2_ws/launch/hardware_launch.py` - hardware bringup: model, bridge, RViz,
-  optional Nav2.
+  optional Nav2, SLAM and frontier exploration.
+- `nav2_ws/launch/robot_preview.rviz` - sim demo, fixed frame `map`.
+- `nav2_ws/launch/robot_preview_mapping.rviz` - SLAM + Nav2 + frontiers, fixed
+  frame `map`.
+- `nav2_ws/launch/robot_preview_hardware.rviz` - hardware without a map, fixed
+  frame `odom`.
+- `nav2_ws/launch/robot_preview_static.rviz` - standalone preview, fixed frame
+  `base_footprint`.
 - `nav2_ws/hardware_bridge.py` - `/cmd_vel` <-> servo topics, `/odom`,
   `/joint_states`, odom TF.
 - `nav2_ws/config/hardware_bridge.yaml` - bridge geometry, servo signs, topic
   and joint names.
+- `nav2_ws/config/explore_lite.yaml` - frontier exploration tuning for this
+  car.
 - `nav2_ws/urdf_modle/target_car.xacro` - measured robot model, used as the
   default by the preview, simulation, and demo launches.
 - `nav2_ws/config/nav2_ackermann.yaml` - Ackermann-tuned Nav2 parameters used
-  by the demo.
+  by the demo, plus the `slam_toolbox` section used when `slam:=true`.
 - `nav2_ws/config/navigate_to_pose_ackermann.xml` - behavior tree for the demo;
   `BackUp` instead of `Spin` recovery and no `WouldA*RecoveryHelp` gating, so
   `Start occupied` failures also trigger recovery.
@@ -796,10 +826,10 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
 - `ROSWeave/include/main.h` - entity capacity limits.
 - `ROSWeave/data/app.js` - config generation and preserved `robot` slot.
 
-## Implementation status (2026-12-03)
+## Implementation status (2026-12-07)
 
-Started on branch `adapter-development`. The first milestone is a driveable
-car with teleop, not Nav2.
+On branch `adapter-development`. The real car drives and is calibrated; the
+autonomy stack is validated in the Gazebo demo.
 
 Done:
 
@@ -807,17 +837,26 @@ Done:
   `/drive_target`; `/steer_info` + `/drive_info` -> merged `/joint_states`;
   commanded-speed odometry -> `/odom` + `odom -> base_footprint`; a 0.5 s
   `/cmd_vel` timeout; mirrored joints for the single steer/drive servos.
-- `nav2_ws/config/hardware_bridge.yaml`: geometry, servo signs, topic and
+- Steering table calibration (non-linear, asymmetric linkage) and
+  `odom_scale: 0.865`; the `v=0.05, w=0.05` floor arc matched a 1.0 m radius
+  quarter circle.
+- All six movable joints are published (`front_*_steer_joint`,
+  `front_*_wheel_joint`, `rear_*_wheel_joint`), so the TF tree is connected.
+- Per-mode RViz configs (`map`, `odom`, `base_footprint`) and Transient Local
+  for `/robot_description`, so the model no longer fails to load.
+- `nav2_ws/config/hardware_bridge.yaml`: geometry, servo table, topic and
   joint names.
 - `nav2_ws/launch/hardware_launch.py`: shared xacro + bridge + RViz, with
-  optional Nav2.
-- `startup.sh -m hardware`, plus an `-x "nav2:=true"` launch-argument
-  passthrough.
+  optional Nav2, `slam:=true` and `explore:=true`.
+- Online SLAM (`slam_toolbox` section in `nav2_ackermann.yaml`) and
+  `explore_lite` frontier exploration, both runnable in sim and on hardware.
+- `startup.sh -m explore` runs the sim demo with SLAM + Nav2 + exploration.
 - `teleop_twist_keyboard` added to the image.
 
 Not done yet:
 
 - firmware config for the two servos (no firmware code change is needed);
 - N10 `/scan` (host driver first);
-- Nav2 on hardware (needs `/scan` and a real map);
+- Nav2/SLAM on the real car (needs `/scan`);
+- firmware command watchdog;
 - the plugin/kinematics refactor, deliberately deferred.

@@ -84,12 +84,12 @@ class HardwareBridge(Node):
         # when no steering table is configured.
         self.steer_ratio = self.declare_parameter('steer_ratio', 1.0).value
 
-        # Measured steering map.  The linkage is not linear: the servo arm
-        # sweeps ~140 deg while the wheels turn ~43 deg, so the response is a
-        # sine law (slow at the ends, fast in the middle).  Two parallel lists
-        # of (servo target rad, wheel angle deg) pairs describe it; positive
-        # wheel angle is left.  With at least two points this replaces
-        # steer_center / steer_sign / steer_ratio, and it encodes them all.
+        # Measured steering map.  The linkage is neither linear nor symmetric:
+        # left of centre it is ~2.9:1, right of centre it flattens to ~5:1 near
+        # the stop.  Two parallel lists of (servo target rad, wheel angle deg)
+        # pairs describe it; positive wheel angle is left.  With at least two
+        # points this replaces steer_center / steer_sign / steer_ratio, and it
+        # encodes them all.
         table_servo = self.declare_parameter('steer_table_servo', [0.0]).value
         table_angle = self.declare_parameter('steer_table_angle', [0.0]).value
         self.steer_table_valid = (
@@ -114,13 +114,19 @@ class HardwareBridge(Node):
         steer_info_topic = self.declare_parameter('steer_info_topic', '/steer_info').value
         drive_info_topic = self.declare_parameter('drive_info_topic', '/drive_info').value
 
-        # URDF joint names.
+        # URDF joint names.  The front wheels hang off the steer links, so
+        # they need their own spin joints; without them robot_state_publisher
+        # cannot connect front_*_wheel_link to the tree.
         self.steer_joint = self.declare_parameter('steer_joint', 'front_left_steer_joint').value
         self.steer_joint_mirror = self.declare_parameter(
             'steer_joint_mirror', 'front_right_steer_joint').value
         self.drive_joint = self.declare_parameter('drive_joint', 'rear_left_wheel_joint').value
         self.drive_joint_mirror = self.declare_parameter(
             'drive_joint_mirror', 'rear_right_wheel_joint').value
+        self.front_wheel_joint = self.declare_parameter(
+            'front_wheel_joint', 'front_left_wheel_joint').value
+        self.front_wheel_joint_mirror = self.declare_parameter(
+            'front_wheel_joint_mirror', 'front_right_wheel_joint').value
 
         # Frames.
         self.odom_frame = self.declare_parameter('odom_frame', 'odom').value
@@ -389,11 +395,23 @@ class HardwareBridge(Node):
             self.steer_joint_mirror,
             self.drive_joint,
             self.drive_joint_mirror,
+            self.front_wheel_joint,
+            self.front_wheel_joint_mirror,
         ]
         # One physical servo drives both front wheels through the linkage and
-        # one drives the solid rear axle, so mirror the values.
-        message.position = [steer, steer, self.wheel_angle, self.wheel_angle]
-        message.velocity = [0.0, 0.0, wheel_velocity, wheel_velocity]
+        # one drives the solid rear axle, so mirror the values.  All four
+        # wheels roll at the same rate (the Ackermann speed difference is
+        # ignored; it is invisible at this scale).
+        message.position = [
+            steer, steer,
+            self.wheel_angle, self.wheel_angle,
+            self.wheel_angle, self.wheel_angle,
+        ]
+        message.velocity = [
+            0.0, 0.0,
+            wheel_velocity, wheel_velocity,
+            wheel_velocity, wheel_velocity,
+        ]
         self.joint_state_pub.publish(message)
 
 

@@ -53,6 +53,10 @@ hardware_bridge:
     steer_joint_mirror: front_right_steer_joint
     drive_joint: rear_left_wheel_joint
     drive_joint_mirror: rear_right_wheel_joint
+    # Front wheels are children of the steer links and need their own spin
+    # joints, or robot_state_publisher leaves them disconnected from the tree.
+    front_wheel_joint: front_left_wheel_joint
+    front_wheel_joint_mirror: front_right_wheel_joint
 
     # ---- frames ----
     odom_frame: odom

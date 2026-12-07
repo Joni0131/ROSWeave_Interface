@@ -26,6 +26,9 @@ def generate_launch_description():
     rviz_config = LaunchConfiguration('rvizconfig')
     rviz = LaunchConfiguration('rviz')
     nav2 = LaunchConfiguration('nav2')
+    slam = LaunchConfiguration('slam')
+    explore = LaunchConfiguration('explore')
+    explore_params = LaunchConfiguration('explore_params')
     map_file = LaunchConfiguration('map')
     params_file = LaunchConfiguration('params_file')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -82,12 +85,27 @@ def generate_launch_description():
         ]),
         launch_arguments={
             'map': map_file,
+            # slam:=true builds the map online with slam_toolbox and skips
+            # AMCL; slam_toolbox then owns map -> odom.
+            'slam': slam,
             'use_sim_time': use_sim_time,
             'params_file': nav2_params,
             # hardware_launch already starts RViz; avoid a second window.
             'use_rviz': 'false',
         }.items(),
         condition=IfCondition(nav2),
+    )
+
+    # Frontier exploration. Needs slam:=true, because it drives to the edge of
+    # the live map; with a static map there are no frontiers.
+    explorer = Node(
+        package='explore_lite',
+        executable='explore',
+        name='explore_node',
+        output='screen',
+        parameters=[explore_params, {'use_sim_time': use_sim_time}],
+        remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')],
+        condition=IfCondition(explore),
     )
 
     return LaunchDescription([
@@ -103,7 +121,9 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'rvizconfig',
-            default_value='/root/nav2_ws/launch/robot_preview.rviz',
+            # Hardware has odom -> base_footprint but no map frame, so RViz
+            # must use odom as the fixed frame; the sim demo keeps map.
+            default_value='/root/nav2_ws/launch/robot_preview_hardware.rviz',
             description='Absolute path to the RViz configuration',
         ),
         DeclareLaunchArgument(
@@ -119,7 +139,22 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'map',
             default_value='/root/nav2_ws/maps/map.yaml',
-            description='Map for Nav2/AMCL',
+            description='Map for Nav2/AMCL (ignored when slam:=true)',
+        ),
+        DeclareLaunchArgument(
+            'slam',
+            default_value='false',
+            description='Build the map online with slam_toolbox instead of loading a map',
+        ),
+        DeclareLaunchArgument(
+            'explore',
+            default_value='false',
+            description='Run explore_lite frontier exploration (requires slam:=true)',
+        ),
+        DeclareLaunchArgument(
+            'explore_params',
+            default_value='/root/nav2_ws/config/explore_lite.yaml',
+            description='Parameters for the explore_lite frontier explorer',
         ),
         DeclareLaunchArgument(
             'params_file',
@@ -135,4 +170,5 @@ def generate_launch_description():
         bridge,
         rviz_node,
         nav2_bringup,
+        explorer,
     ])

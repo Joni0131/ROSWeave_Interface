@@ -2,3 +2,5 @@ local_wsd/*
 nav2_ws/venv/*
 __pycache__/
 *.py[cod]
+# tf2_tools view_frames output
+nav2_ws/frames_*

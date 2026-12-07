@@ -56,7 +56,9 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'rvizconfig',
-            default_value='/root/nav2_ws/launch/robot_preview.rviz',
+            # Standalone preview has no odom or map, only the URDF frames, so
+            # base_footprint is the only fixed frame that always exists.
+            default_value='/root/nav2_ws/launch/robot_preview_static.rviz',
             description='Absolute path to the RViz configuration',
         ),
         DeclareLaunchArgument(

@@ -1,0 +1,30 @@
+# Frontier exploration (explore_lite) for this car.
+#
+# It reads the live Nav2 global costmap, finds unknown cells that touch free
+# space, and sends the best one to Nav2's NavigateToPose action.  The global
+# costmap already has track_unknown_space: true, which is what makes the
+# unknown/free boundary visible.
+#
+# Values are tuned for a ~0.08 m/s car in a small room, not for a TB3.
+explore_node:
+  ros__parameters:
+    robot_base_frame: base_link
+    # Nav2 publishes the global costmap as a 0-100 OccupancyGrid with -1 for
+    # unknown, which is exactly what explore_lite's translation table expects.
+    costmap_topic: /global_costmap/costmap
+    # Nav2 has no map_msgs update stream; the full costmap is republished at
+    # the global costmap's publish_frequency instead.
+    costmap_updates_topic: /global_costmap/costmap_updates
+
+    visualize: true
+    # Re-search this often. The default 0.15 Hz is too lazy for a small room.
+    planner_frequency: 0.25
+    # The car is slow; do not abort a goal for lack of progress too early.
+    progress_timeout: 60.0
+    potential_scale: 3.0
+    orientation_scale: 0.0
+    gain_scale: 1.0
+    transform_tolerance: 0.3
+    # Metres, not cells: a frontier shorter than this is ignored.
+    min_frontier_size: 0.3
+    return_to_init: false

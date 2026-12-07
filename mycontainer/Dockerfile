@@ -63,6 +63,14 @@ RUN git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro-ROS-Agent ./src/
 COPY ./microros_misc ./microros_misc
 COPY ./src/custom_interfaces ./src/custom_interfaces
 
+# Frontier exploration for Nav2: explore_lite plus its explore_lite_msgs
+# package.  map_merge lives in the same repo but needs dependencies we do not
+# use, so skip it.
+RUN git clone https://github.com/robo-friends/m-explore-ros2.git \
+        ./src/m-explore-ros2 \
+    && git -C ./src/m-explore-ros2 checkout 326cf8a0b487c34246bb8f3326afbcd69576dc60 \
+    && touch ./src/m-explore-ros2/map_merge/COLCON_IGNORE
+
 RUN apt update && apt upgrade -y --no-install-recommends --no-install-suggests --allow-unauthenticated\
     && rosdep update \
     && rosdep install -y --ignore-src --from-paths src -r
