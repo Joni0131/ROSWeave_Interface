@@ -2,7 +2,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 import os
@@ -39,6 +39,13 @@ def generate_launch_description():
         description='Parameters for the explore_lite frontier explorer',
     )
 
+    # nav2_bringup feeds `slam` into a Python expression, which needs Python
+    # booleans.  Normalise so both `slam:=true` and `slam:=True` work.
+    slam_bool = PythonExpression([
+        "'", LaunchConfiguration('slam'), "'",
+        ".strip().lower() in ('true', '1')",
+    ])
+
     # 1. Launch Simulation
     sim_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(sim_launch_path),
@@ -64,7 +71,7 @@ def generate_launch_description():
         ]),
         launch_arguments={
             'map': LaunchConfiguration('map'),
-            'slam': LaunchConfiguration('slam'),
+            'slam': slam_bool,
             'use_sim_time': 'true',
             'params_file': LaunchConfiguration('params_file'),
         }.items()

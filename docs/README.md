@@ -22,12 +22,14 @@ frontier exploration)
 | `sim` | Gazebo + bridge, no Nav2 | no |
 | `agent` | micro-ROS agent only | yes (transport) |
 | `demo` | Gazebo + RViz + Nav2 (static map) | no |
-| `explore` | Gazebo + RViz + SLAM + Nav2 + `explore_lite` | no |
+| `map` | Gazebo + RViz + SLAM + Nav2 (goal-driven) | no |
 | `hardware` | robot model + hardware bridge + RViz, optional Nav2 | yes |
 
-`demo` and `explore` never talk to the ESP32; use `hardware` for the real car.
-`explore` is just `demo` with `slam:=true explore:=true`, so it exercises the
-same stack the car will run once `/scan` exists.
+`demo` and `map` never talk to the ESP32; use `hardware` for the real car.
+`map` is just `demo` with `slam:=true`: `slam_toolbox` builds the map and you
+drive to a goal you set in RViz. It does **not** start a frontier explorer, so
+it maps only the route you ask for. Full-map frontier exploration is the
+optional `explore:=true` launch argument, not a mode.
 
 ## Goal
 
@@ -773,20 +775,21 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
 9. Map/world alignment: in RViz the laser scan edges must lie on the map's
    block and wall cells. A one-cell offset means `demo_world.sdf` and
    `maps/map.pgm` disagree and AMCL will drift.
-10. Online SLAM: `./startup.sh -m explore` shows `/map` growing, and
+10. Goal-driven mapping: `./startup.sh -m map` shows `/map` growing, and
     `ros2 run tf2_tools view_frames` shows `map -> odom -> base_footprint`.
-11. Frontier exploration: red/green spheres appear on `/explore/frontiers`,
-    the car drives to the red one, and it reports "no frontiers" once the
-    demo room is fully mapped.
-12. Hardware parity: the same `slam:=true explore:=true` arguments behave the
-    same on `-m hardware` once `/scan` exists.
+11. Goal navigation: use **2D Goal Pose** in RViz to click a free cell inside
+    the current map. The car plans, drives, and the map grows along the route.
+    It does not try to cover the whole room.
+12. Hardware parity: the same `slam:=true` arguments behave the same on
+    `-m hardware` once `/scan` exists.
 
 ## Relevant files
 
 - `startup.sh` - modes, container launch, agent port.
 - `nav2_ws/launch/simulation_launch.py` - Gazebo, bridge, odom TF.
 - `nav2_ws/launch/nav2_demo_launch.py` - sim + RViz + Nav2; `slam:=true`
-  swaps the static map for `slam_toolbox`, `explore:=true` adds the explorer.
+  swaps the static map for `slam_toolbox`, `explore:=true` adds full-map
+  frontier exploration.
 - `nav2_ws/launch/preview_launch.py` - robot_state_publisher, joint state
   publisher, RViz.
 - `nav2_ws/launch/hardware_launch.py` - hardware bringup: model, bridge, RViz,
@@ -848,9 +851,11 @@ Done:
   joint names.
 - `nav2_ws/launch/hardware_launch.py`: shared xacro + bridge + RViz, with
   optional Nav2, `slam:=true` and `explore:=true`.
-- Online SLAM (`slam_toolbox` section in `nav2_ackermann.yaml`) and
-  `explore_lite` frontier exploration, both runnable in sim and on hardware.
-- `startup.sh -m explore` runs the sim demo with SLAM + Nav2 + exploration.
+- Online SLAM (`slam_toolbox` section in `nav2_ackermann.yaml`) and goal-driven
+  Nav2 on the live map.
+- `explore_lite` frontier exploration is available via `explore:=true`, but it
+  is off by default because it maps the whole reachable area.
+- `startup.sh -m map` runs the sim demo with SLAM + Nav2 and no explorer.
 - `teleop_twist_keyboard` added to the image.
 
 Not done yet:

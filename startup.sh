@@ -25,7 +25,7 @@ Usage: $0 [options]
   -v PATH       Local ROS workspace (default: <script dir>/nav2_ws)
   -d PATH       Host temporary directory (default: /tmp)
   -b PATH       Container build context (default: <script dir>/mycontainer)
-  -m MODE       preview, sim, agent, demo, hardware, or explore (default: preview)
+  -m MODE       preview, sim, agent, demo, map, or hardware (default: preview)
   -x ARGS       Extra ros2 launch arguments, e.g. -x "nav2:=true"
 EOF
 }
@@ -55,8 +55,8 @@ command -v podman >/dev/null 2>&1 || { echo "podman is required" >&2; exit 1; }
 [[ -f "$dockerfile_path/Dockerfile" ]] || { echo "Dockerfile not found: $dockerfile_path/Dockerfile" >&2; exit 1; }
 [[ "$agent_port" =~ ^[0-9]+$ ]] || { echo "Port must be numeric: $agent_port" >&2; exit 2; }
 case "$mode" in
-    preview|sim|agent|demo|hardware|explore) ;;
-    *) echo "Mode must be preview, sim, agent, demo, hardware, or explore" >&2; exit 2 ;;
+    preview|sim|agent|demo|map|hardware) ;;
+    *) echo "Mode must be preview, sim, agent, demo, map, or hardware" >&2; exit 2 ;;
 esac
 
 image="$image_name:$tag_name"
@@ -111,11 +111,12 @@ elif [[ "$mode" == "demo" ]]; then
     launch_file="nav2_demo_launch.py"
 elif [[ "$mode" == "hardware" ]]; then
     launch_file="hardware_launch.py"
-elif [[ "$mode" == "explore" ]]; then
-    # Same sim demo, but slam_toolbox builds the map and the frontier
-    # explorer drives to its edge - a dry run of the real-car setup.
+elif [[ "$mode" == "map" ]]; then
+    # Goal-driven mapping: slam_toolbox builds the map, Nav2 drives to the
+    # goal you click in RViz.  No frontier explorer, so it maps only the route
+    # you ask for instead of trying to cover the whole room.
     launch_file="nav2_demo_launch.py"
-    extra_args="${extra_args} slam:=true explore:=true"
+    extra_args="${extra_args} slam:=true"
 fi
 
 launch_command="ros2 launch /root/nav2_ws/launch/$launch_file"

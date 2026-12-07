@@ -23,6 +23,7 @@ The script resolves its files relative to its own location, so it can be invoked
 ./startup.sh -m sim
 ./startup.sh -m agent
 ./startup.sh -m demo
+./startup.sh -m map
 ./startup.sh -m hardware
 ```
 
@@ -30,6 +31,7 @@ The script resolves its files relative to its own location, so it can be invoked
 - `sim` starts the agent, Gazebo with the demo room, the simulated car, and bridges `/clock`, `/cmd_vel`, `/odom`, and `/scan`. The odometry is converted into the `odom -> base_footprint` transform.
 - `agent` starts only the micro-ROS agent and follows its logs.
 - `demo` starts the micro-ROS agent, Gazebo with the demo room, the simulated car, RViz, and the Nav2 navigation stack with a pre-built map.
+- `map` is `demo` with SLAM instead of the pre-built map: `slam_toolbox` builds the map while Nav2 drives to the goal you set. It does not start a frontier explorer, so it maps only the route you ask for.
 - `hardware` starts the agent, `robot_state_publisher` with the same `target_car.xacro`, the hardware bridge, and RViz. It talks to the real ESP32 and does not start Gazebo.
 
 Any launch argument can be passed through with `-x`, for example
@@ -55,6 +57,36 @@ To run a full Nav2 navigation demo:
 3. Wait until the local costmap becomes active and verify the transform chain `map -> odom -> base_footprint -> base_link`.
 4. Use **Nav2 Goal** to click a destination on the map. Click to set the position, then drag to set the final heading.
 5. Set RViz **Fixed Frame** to `map`, and enable **Map**, **RobotModel**, **LaserScan**, and **TF** if the display is incomplete.
+
+## Goal-driven mapping
+
+`map` mode is for "drive to this point and build the map along the way". It
+starts Gazebo, SLAM, Nav2, and RViz, but no frontier explorer, so the car does
+not try to cover the whole room.
+
+```bash
+./startup.sh -m map
+```
+
+1. Wait for `map -> odom -> base_footprint` in RViz.
+2. Use **2D Goal Pose** to click a free cell inside the current map. The car
+   plans, drives, and the map grows as the lidar sees more.
+3. Keep clicking goals; stop when the map covers the route you care about.
+
+The goal must be inside the current map bounds: Nav2's global costmap is sized
+to the live SLAM map, so a point far outside the mapped area is rejected even
+with `allow_unknown: true`. Goals near the edge work and extend the map as the
+car drives.
+
+On the real car, once `/scan` exists, the same stack is:
+
+```bash
+./startup.sh -m hardware -x "nav2:=true slam:=true \
+  rvizconfig:=/root/nav2_ws/launch/robot_preview_mapping.rviz"
+```
+
+Full-map frontier exploration is a separate opt-in (`explore:=true`); it is
+not part of `map` mode and starts driving as soon as Nav2 is active.
 
 ## Simulation smoke test
 
