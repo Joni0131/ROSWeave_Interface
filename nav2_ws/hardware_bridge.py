@@ -131,6 +131,10 @@ class HardwareBridge(Node):
         # Frames.
         self.odom_frame = self.declare_parameter('odom_frame', 'odom').value
         self.base_frame = self.declare_parameter('base_frame', 'base_footprint').value
+        # Set to false when another node owns odom -> base_footprint, e.g. the
+        # robot_localization EKF started by hardware_launch.py imu:=true. The
+        # /odom topic is still published: it is the EKF's input.
+        self.publish_tf = self.declare_parameter('publish_tf', True).value
 
         # Behaviour.
         publish_rate = self.declare_parameter('publish_rate', 20.0).value
@@ -195,6 +199,9 @@ class HardwareBridge(Node):
             self.get_logger().info(
                 f'steering linear: center={self.steer_center:.3f}, '
                 f'sign={self.steer_sign:+.1f}, ratio={self.steer_ratio:.2f}')
+        if not self.publish_tf:
+            self.get_logger().info(
+                'publish_tf=false: an external node owns odom -> base_footprint')
 
     # ------------------------------------------------------------------
     # Subscribers
@@ -360,6 +367,12 @@ class HardwareBridge(Node):
         odom.twist.twist.angular.z = self.yaw_rate
         self._set_covariances(odom)
         self.odom_pub.publish(odom)
+
+        if not self.publish_tf:
+            # An external filter (e.g. the robot_localization EKF) owns the
+            # odom -> base_footprint transform; publishing it here too would
+            # fight over the same TF edge.
+            return
 
         transform = TransformStamped()
         transform.header.stamp = stamp

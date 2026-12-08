@@ -5,7 +5,7 @@ far, the current repo state, and the open questions that still need answers
 before implementation.
 
 Date: 2026-11-30 (updated 2026-12-07: hardware calibration, SLAM, Nav2,
-frontier exploration)
+frontier exploration; 2026-12-08: IMU fusion)
 
 ## Repo state at time of writing
 
@@ -79,8 +79,8 @@ actuators are servos, DC motors, BLDC, or steppers.
   parser and transport are validated. Either way the output is a real `/scan`,
   so `nav2_amcl` and `slam_toolbox` work.
 - **Power/data:** tethered cable for now. Battery management is deferred.
-- **Not yet present:** IMU, GPS, encoders. They stay in the capability design
-  but are not required for the first hardware milestone.
+- **Not yet present:** GPS, encoders. The IMU (MPU-9250 / GY-9250) is
+  implemented on the firmware side; see "IMU and GPS" below.
 
 ## Target ROS contract
 
@@ -93,10 +93,12 @@ Both simulation and hardware must present:
 | out | TF `odom -> base_footprint` | `tf2` |
 | out | `/joint_states` | `sensor_msgs/JointState` |
 | out | `/scan` | `sensor_msgs/LaserScan` (N10, firmware or host) |
+| out | `/imu/data` | `sensor_msgs/Imu` (firmware IMU, relayed; optional) |
+| out | `/imu/mag` | `sensor_msgs/MagneticField` (firmware IMU, relayed; optional) |
 | out | Range topics (optional) | `sensor_msgs/Range` (sonar/ToF) |
 
-Frame tree: `map -> odom -> base_footprint -> base_link -> {laser_link, steer
-links, wheel links, sensor links}`.
+Frame tree: `map -> odom -> base_footprint -> base_link -> {laser_link,
+imu_link, steer links, wheel links, sensor links}`.
 
 ## Capability contract
 
@@ -543,18 +545,42 @@ tether is only power/USB for the ESP32.
 
 ## IMU and GPS
 
-These are not part of the first hardware milestone; they stay in the
+The IMU is implemented on the interface side (2026-12-08); GPS stays in the
 capability design for later.
 
-- **IMU:** firmware publishes `sensor_msgs/Imu` on `<name>_info`; interface
-  remaps to `/imu/data`, optionally runs `imu_filter_madgwick`, and feeds
-  `robot_localization`'s EKF with wheel odometry. Fill covariances in
-  firmware; zero covariance makes the EKF ignore the sensor or diverge.
+- **IMU (done):** the firmware MPU-9250 component publishes raw
+  `sensor_msgs/Imu` on `<name>_info` plus `sensor_msgs/MagneticField` on
+  `<name>_mag`, with real diagonal covariances and
+  `orientation_covariance[0] = -1` (no on-device fusion). The interface side:
+  - `nav2_ws/urdf_modle/target_car.xacro` adds a fixed `imu_link` to
+    `base_link` (mount pose is a placeholder until measured; the joint rpy
+    must match the physical mounting because the EKF aligns the sensor
+    through this TF).
+  - `nav2_ws/imu_relay.py` forwards the firmware topics to the standard
+    `/imu/data` and `/imu/mag`, so consumers survive a firmware rename.
+    Launched by `hardware_launch.py imu:=true` with `imu_info_topic` /
+    `imu_mag_topic` (defaults `/IMU_1_info`, `/IMU_1_mag`).
+  - A `robot_localization` EKF (`nav2_ws/config/ekf.yaml`, node `ekf_filter`)
+    fuses the bridge's open-loop `/odom` (pose x/y/yaw + twist vx/vyaw) with
+    the IMU gyro z. It owns `odom -> base_footprint` while active - the bridge
+    gets `publish_tf:=false` from the launch - and publishes
+    `/odometry/filtered`, which the launch rewrites into the Nav2 odom topics
+    (`controller_server`, `bt_navigator`, `velocity_smoother`).
+  - Not fused yet: accelerometer (chassis vibration), magnetometer (needs
+    hard/iron calibration), orientation (run `imu_filter_madgwick` on
+    `/imu/data` if one is ever needed).
+  - Covariances come from the firmware (`gyroNoiseDpsSqrtHz` /
+    `accelNoiseUgSqrtHz` x DLPF bandwidth); zero covariance would make the EKF
+    ignore the sensor or diverge. If yaw drifts while driving, raise
+    `gyroNoiseDpsSqrtHz` so the EKF trusts the odometry model more.
+  - Entity budget with the full sensor set: steer + drive + scan + imu + mag =
+    5 publishers, 2 subscribers - inside `MAX_PUBLISHER 7` / `MAX_SUBSCRIBER 5`.
 - **GPS:** `sensor_msgs/NavSatFix` on `<name>_info`; `navsat_transform_node`
   converts to map/odom and needs a datum plus a heading source. GPS is
   outdoor-only; do not let its absence block indoor navigation.
-- **Fusion:** local EKF (`odom` + `imu`) and global EKF (`map` + GPS) is the
-  standard `robot_localization` dual-EKF setup.
+- **Fusion:** the local EKF (`odom` + `imu`) above is the first half of the
+  standard `robot_localization` dual-EKF setup; a global EKF (`map` + GPS)
+  would be the second.
 - **Time:** micro-ROS time sync is already called in
   `MicroRosPublishers`. GPS time is separate; ensure the driver reports a
   valid stamp.
@@ -782,6 +808,16 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
     It does not try to cover the whole room.
 12. Hardware parity: the same `slam:=true` arguments behave the same on
     `-m hardware` once `/scan` exists.
+13. IMU static: `ros2 topic echo /IMU_1_info --once` shows `az ~ 9.81` flat,
+    `wz ~ 0`, non-zero covariances, `frame_id: imu_link`; the relayed
+    `/imu/data` runs at ~50 Hz.
+14. IMU TF: `ros2 run tf2_ros tf2_echo base_link imu_link` resolves.
+15. IMU fusion: with `imu:=true`, `ros2 topic echo /odometry/filtered --once`
+    carries pose + twist, `tf2_echo odom base_footprint` resolves (the EKF
+    owns it, the bridge log says `publish_tf=false`), and a driven arc shows
+    less yaw drift than the raw `/odom`.
+16. IMU off: the default hardware launch still has the bridge publishing
+    `odom -> base_footprint` and no EKF process.
 
 ## Relevant files
 
@@ -802,7 +838,10 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
 - `nav2_ws/launch/robot_preview_static.rviz` - standalone preview, fixed frame
   `base_footprint`.
 - `nav2_ws/hardware_bridge.py` - `/cmd_vel` <-> servo topics, `/odom`,
-  `/joint_states`, odom TF.
+  `/joint_states`, odom TF (`publish_tf` parameter hands the TF over to the
+  EKF when `imu:=true`).
+- `nav2_ws/imu_relay.py` - firmware IMU topics -> `/imu/data`, `/imu/mag`.
+- `nav2_ws/config/ekf.yaml` - robot_localization EKF (odom + IMU gyro).
 - `nav2_ws/config/hardware_bridge.yaml` - bridge geometry, servo signs, topic
   and joint names.
 - `nav2_ws/config/explore_lite.yaml` - frontier exploration tuning for this
@@ -857,10 +896,19 @@ Done:
   is off by default because it maps the whole reachable area.
 - `startup.sh -m map` runs the sim demo with SLAM + Nav2 and no explorer.
 - `teleop_twist_keyboard` added to the image.
+- IMU fusion (2026-12-08): `imu_link` in `target_car.xacro`, `imu_relay.py`
+  (`/imu/data`, `/imu/mag`), `robot_localization` EKF (`config/ekf.yaml`),
+  and `hardware_launch.py imu:=true` wiring (bridge `publish_tf:=false`,
+  Nav2 odom topics rewritten to `/odometry/filtered`). Verified end-to-end in
+  the container with a synthetic 50 Hz IMU + `/cmd_vel`: the EKF tracks the
+  gyro yaw rate and publishes the fused TF. Default launch (no `imu:=true`)
+  is unchanged.
 
 Not done yet:
 
 - firmware config for the two servos (no firmware code change is needed);
+- IMU mount pose measurement (placeholder in `target_car.xacro`) and
+  magnetometer hard/iron calibration;
 - N10 `/scan` (host driver first);
 - Nav2/SLAM on the real car (needs `/scan`);
 - firmware command watchdog;

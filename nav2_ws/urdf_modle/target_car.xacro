@@ -90,6 +90,17 @@
   <!-- Angle-0 points forward. -->
   <xacro:property name="n10_yaw" value="0.0"/>
 
+  <!-- ===================== IMU MOUNT POSE (placeholder) ===================== -->
+  <!-- TODO(measure): replace with the measured GY-9250 position relative to
+       base_link, and set the joint rpy below to the mounting rotation. The
+       firmware publishes sensor_msgs/Imu with frame_id: imu_link; this joint
+       is what lets robot_localization align the IMU with the base frame.
+       The default assumes the sensor is near the centre of rotation with its
+       axes matching the body axes (+x forward). -->
+  <xacro:property name="imu_x" value="0.0"/>
+  <xacro:property name="imu_y" value="0.0"/>
+  <xacro:property name="imu_z" value="0.0"/>
+
   <!-- ===================== derived frame offsets ===================== -->
   <xacro:property name="n10_x"       value="${n10_x_from_rear_axle - wheelbase/2}"/>
   <xacro:property name="z_base_link" value="${ground_clearance + body_height/2}"/>
@@ -253,6 +264,32 @@
       <child link="${prefix}laser_link"/>
       <origin xyz="${n10_x} ${n10_y} ${n10_scan_z - z_base_link}"
               rpy="0 0 ${n10_yaw}"/>
+    </joint>
+
+    <!-- IMU (MPU-9250 / GY-9250). Visual only: the board sits inside the
+         body box, so it gets no collision of its own. -->
+    <link name="${prefix}imu_link">
+      <visual>
+        <geometry>
+          <box size="0.02 0.02 0.005"/>
+        </geometry>
+        <material name="SensorBlack">
+          <color rgba="0.08 0.08 0.08 1.0"/>
+        </material>
+      </visual>
+      <inertial>
+        <mass value="0.01"/>
+        <inertia ixx="1e-6" ixy="0.0" ixz="0.0"
+                 iyy="1e-6" iyz="0.0" izz="1e-6"/>
+      </inertial>
+    </link>
+
+    <joint name="${prefix}imu_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}imu_link"/>
+      <!-- rpy: set to the measured mounting rotation (see the IMU mount
+           properties above). Default 0 assumes body-aligned sensor axes. -->
+      <origin xyz="${imu_x} ${imu_y} ${imu_z}" rpy="0 0 0"/>
     </joint>
 
     <!-- A wheel: cylinder with its axis along the link's y axis. -->

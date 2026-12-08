@@ -163,6 +163,48 @@ Two calibrations matter for odometry: set the firmware `maxSpeed` to the wheel
 speed reached at full PWM, and tune `odom_scale` by driving a measured
 straight line. A wrong `maxSpeed` scales every distance.
 
+### IMU fusion (optional)
+
+The firmware `IMU` component (MPU-9250 / GY-9250 over I2C) publishes raw
+`sensor_msgs/Imu` on `<name>_info` and `sensor_msgs/MagneticField` on
+`<name>_mag` - no orientation estimate (`orientation_covariance[0] = -1`), so
+the fusion runs on the PC. Set the component's `frameId` to `imu_link`; the
+URDF now has that link, and the EKF aligns the IMU through its fixed joint.
+
+`imu:=true` starts the fusion pipeline:
+
+- `imu_relay.py` forwards the firmware topics to the standard `/imu/data` and
+  `/imu/mag`.
+- A `robot_localization` EKF fuses the bridge's open-loop `/odom` with the IMU
+  gyro. It takes over the `odom -> base_footprint` TF (the bridge stops
+  publishing it) and publishes the fused pose on `/odometry/filtered`, which
+  Nav2 and the velocity smoother then consume instead of the raw `/odom`.
+
+The firmware IMU component must exist in the ESP32 config (type `IMU`, two
+I2C pins, `frameId: imu_link`). Pass the firmware topic names when they differ
+from the defaults:
+
+```bash
+./startup.sh -m hardware -x "imu:=true imu_info_topic:=/IMU_1_info"
+```
+
+Verify the sensor before trusting the fusion:
+
+```bash
+ros2 topic hz /imu/data                        # ~50 Hz
+ros2 topic echo /IMU_1_info --once             # az ~ 9.81 flat, wz ~ 0
+ros2 run tf2_ros tf2_echo base_link imu_link
+ros2 topic echo /odometry/filtered --once      # fused pose + twist
+```
+
+Drive a known arc and compare `/odom` with `/odometry/filtered`: the filtered
+yaw should hold through wheel slip and command gaps. If yaw drifts while
+driving, raise `gyroNoiseDpsSqrtHz` in the firmware config (the EKF then
+trusts the odometry model more), or re-measure the IMU mounting pose and set
+it in `target_car.xacro`. The magnetometer needs hard/iron calibration before
+it can anchor yaw; accelerometer fusion is off until chassis vibration is
+characterized. See `nav2_ws/config/ekf.yaml` for the tunables.
+
 Nav2 is opt-in because it needs `/scan` and a map:
 
 ```bash

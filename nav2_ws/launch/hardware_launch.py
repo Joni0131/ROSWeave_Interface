@@ -32,11 +32,27 @@ def generate_launch_description():
     map_file = LaunchConfiguration('map')
     params_file = LaunchConfiguration('params_file')
     use_sim_time = LaunchConfiguration('use_sim_time')
+    imu = LaunchConfiguration('imu')
+    imu_info_topic = LaunchConfiguration('imu_info_topic')
+    imu_mag_topic = LaunchConfiguration('imu_mag_topic')
+    ekf_params = LaunchConfiguration('ekf_params')
 
     # nav2_bringup feeds `slam` into a Python expression, which needs Python
     # booleans.  Normalise so both `slam:=true` and `slam:=True` work.
     slam_bool = PythonExpression([
         "'", slam, "'", ".strip().lower() in ('true', '1')",
+    ])
+
+    # Same normalisation for the IMU fusion switch.
+    imu_bool = PythonExpression([
+        "'", imu, "'", ".strip().lower() in ('true', '1')",
+    ])
+
+    # With imu:=true the robot_localization EKF owns odom -> base_footprint
+    # and publishes the fused pose on /odometry/filtered; Nav2 and the
+    # velocity smoother must consume that instead of the bridge's raw /odom.
+    nav2_odom_topic = PythonExpression([
+        "'/odometry/filtered' if '", imu, "' in ('true', '1') else 'odom'",
     ])
 
     # The real car tops out near 0.09 m/s.  Override the speed limit only for
@@ -46,6 +62,9 @@ def generate_launch_description():
         param_rewrites={
             'vx_max': '0.09',
             'vx_min': '-0.09',
+            'controller_server.ros__parameters.odom_topic': nav2_odom_topic,
+            'bt_navigator.ros__parameters.odom_topic': nav2_odom_topic,
+            'velocity_smoother.ros__parameters.odom_topic': nav2_odom_topic,
         },
         convert_types=True,
     )
@@ -63,15 +82,45 @@ def generate_launch_description():
     )
 
     # The bridge owns /joint_states and odom -> base_footprint, so neither
-    # joint_state_publisher nor odom_tf_publisher is started here.
+    # joint_state_publisher nor odom_tf_publisher is started here. With
+    # imu:=true the EKF takes over the TF, so the bridge only keeps the /odom
+    # topic (the EKF's input).
     bridge = ExecuteProcess(
         cmd=[
             'python3', '/root/nav2_ws/hardware_bridge.py',
             '--ros-args',
             '--params-file', bridge_params,
             '-p', ['use_sim_time:=', use_sim_time],
+            '-p', ['publish_tf:=', PythonExpression([
+                "'false' if '", imu, "' in ('true', '1') else 'true'",
+            ])],
         ],
         output='screen',
+    )
+
+    # IMU fusion (imu:=true): relay the firmware IMU topics to the standard
+    # /imu/data and /imu/mag, then fuse them with the bridge odometry. The
+    # EKF publishes /odometry/filtered and owns odom -> base_footprint; Nav2
+    # reads the fused odometry through the rewrite above.
+    imu_relay = ExecuteProcess(
+        cmd=[
+            'python3', '/root/nav2_ws/imu_relay.py',
+            '--ros-args',
+            '-p', ['imu_info_topic:=', imu_info_topic],
+            '-p', ['mag_info_topic:=', imu_mag_topic],
+            '-p', ['use_sim_time:=', use_sim_time],
+        ],
+        output='screen',
+        condition=IfCondition(imu_bool),
+    )
+
+    imu_ekf = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_filter',
+        output='screen',
+        parameters=[ekf_params, {'use_sim_time': use_sim_time}],
+        condition=IfCondition(imu_bool),
     )
 
     rviz_node = Node(
@@ -172,8 +221,32 @@ def generate_launch_description():
             default_value='false',
             description='Use the Gazebo /clock (must stay false on hardware)',
         ),
+        DeclareLaunchArgument(
+            'imu',
+            default_value='false',
+            description='Fuse the firmware IMU: relay its topics to /imu/data '
+                        'and run a robot_localization EKF that takes over '
+                        'odom -> base_footprint and Nav2 odometry',
+        ),
+        DeclareLaunchArgument(
+            'imu_info_topic',
+            default_value='/IMU_1_info',
+            description='Firmware IMU topic: <component name>_info',
+        ),
+        DeclareLaunchArgument(
+            'imu_mag_topic',
+            default_value='/IMU_1_mag',
+            description='Firmware magnetometer topic: <component name>_mag',
+        ),
+        DeclareLaunchArgument(
+            'ekf_params',
+            default_value='/root/nav2_ws/config/ekf.yaml',
+            description='Parameters for the robot_localization EKF',
+        ),
         robot_state_publisher,
         bridge,
+        imu_relay,
+        imu_ekf,
         rviz_node,
         nav2_bringup,
         explorer,
