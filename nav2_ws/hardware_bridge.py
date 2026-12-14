@@ -17,7 +17,7 @@ angle.  It drifts; AMCL with the N10 corrects ``map -> odom``.
 
 Servo mounting is handled by two sign parameters (``steer_sign`` and
 ``drive_sign``) and one centre offset (``steer_center``).  The geometry
-parameters must match ``urdf_modle/target_car.xacro``.
+parameters must match ``urdf_model/target_car.xacro``.
 """
 
 import math
@@ -66,6 +66,11 @@ class HardwareBridge(Node):
         self.wheelbase = self.declare_parameter('wheelbase', 0.260).value
         self.wheel_radius = self.declare_parameter('wheel_radius', 0.035).value
         self.max_steer = self.declare_parameter('max_steer', 0.5236).value
+        # The linkage is not symmetric, so the usable lock is not either.
+        # These are positive magnitudes in radians.  A non-positive value
+        # falls back to max_steer, which keeps older configs working.
+        self.max_steer_left = self.declare_parameter('max_steer_left', -1.0).value
+        self.max_steer_right = self.declare_parameter('max_steer_right', -1.0).value
         self.max_wheel_rad_s = self.declare_parameter('max_wheel_rad_s', 8.0).value
         self.odom_scale = self.declare_parameter('odom_scale', 1.0).value
 
@@ -147,6 +152,12 @@ class HardwareBridge(Node):
             raise ValueError('max_wheel_rad_s must be positive')
         if self.steer_ratio <= 0.0 and not self.steer_table_valid:
             raise ValueError('steer_ratio must be positive')
+        if self.max_steer <= 0.0:
+            raise ValueError('max_steer must be positive')
+        if self.max_steer_left <= 0.0:
+            self.max_steer_left = self.max_steer
+        if self.max_steer_right <= 0.0:
+            self.max_steer_right = self.max_steer
         publish_rate = max(1.0, float(publish_rate))
 
         # State.
@@ -169,6 +180,7 @@ class HardwareBridge(Node):
         self.drive_info_time = None
         self.warned_names = set()
         self.warned_in_place = False
+        self.warned_steer_limit = {'left': False, 'right': False}
         self.timed_out = False
 
         self.cmd_vel_sub = self.create_subscription(
@@ -189,12 +201,26 @@ class HardwareBridge(Node):
         self.get_logger().info(
             f'hardware bridge up: wheelbase={self.wheelbase:.3f} m, '
             f'wheel_radius={self.wheel_radius:.3f} m, '
-            f'max_steer={math.degrees(self.max_steer):.1f} deg, '
+            f'max_steer={math.degrees(self.max_steer):.1f} deg '
+            f'(left {math.degrees(self.max_steer_left):.1f}, '
+            f'right {math.degrees(self.max_steer_right):.1f}), '
             f'max_wheel_rad_s={self.max_wheel_rad_s:.1f}')
         if self.steer_table_valid:
             self.get_logger().info(
                 f'steering table: {len(self.steer_cmd_x)} points, '
                 f'{self.steer_cmd_x[0]:.1f}..{self.steer_cmd_x[-1]:.1f} deg')
+            # Asking for more than the table covers silently clamps the servo
+            # target, so the wheels stop short of the requested angle.
+            table_left = self.steer_cmd_x[-1]
+            table_right = -self.steer_cmd_x[0]
+            if math.degrees(self.max_steer_left) > table_left + 1e-6:
+                self.get_logger().warn(
+                    f'max_steer_left is {math.degrees(self.max_steer_left):.1f} '
+                    f'deg but the table only covers {table_left:.1f} deg')
+            if math.degrees(self.max_steer_right) > table_right + 1e-6:
+                self.get_logger().warn(
+                    f'max_steer_right is {math.degrees(self.max_steer_right):.1f} '
+                    f'deg but the table only covers {table_right:.1f} deg')
         else:
             self.get_logger().info(
                 f'steering linear: center={self.steer_center:.3f}, '
@@ -226,8 +252,24 @@ class HardwareBridge(Node):
                     'while linear.x is ~0')
             self.linear_velocity = 0.0
         else:
-            steer = math.atan(self.wheelbase * angular / linear)
-            self.steer_angle = clamp(steer, -self.max_steer, self.max_steer)
+            requested = math.atan(self.wheelbase * angular / linear)
+            if requested >= 0.0:
+                limit = self.max_steer_left
+                side = 'left'
+            else:
+                limit = self.max_steer_right
+                side = 'right'
+            if abs(requested) > limit:
+                if not self.warned_steer_limit[side]:
+                    self.warned_steer_limit[side] = True
+                    self.get_logger().warn(
+                        f'steering request {math.degrees(requested):+.1f} deg '
+                        f'exceeds the {side} lock '
+                        f'({math.degrees(limit):.1f} deg); clamping. Lower '
+                        f'linear speed or raise max_steer_{side} if the wheels '
+                        f'can actually reach it.')
+                requested = math.copysign(limit, requested)
+            self.steer_angle = requested
             self.linear_velocity = linear
 
         self.last_cmd_time = self.get_clock().now()
@@ -436,6 +478,11 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        # Stop the drive servo immediately: it holds whatever velocity PWM it
+        # last received, so tearing down without a neutral command would leave
+        # the wheels spinning until the firmware watchdog notices the gap.
+        node.linear_velocity = 0.0
+        node._publish_commands()
         node.destroy_node()
         rclpy.shutdown()
 

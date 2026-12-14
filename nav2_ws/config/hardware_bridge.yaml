@@ -1,6 +1,6 @@
 # Parameters for nav2_ws/hardware_bridge.py
 #
-# Geometry must match urdf_modle/target_car.xacro.  Servo topics must match
+# Geometry must match urdf_model/target_car.xacro.  Servo topics must match
 # the component names in the ROSWeave config (a component called "steer"
 # publishes /steer_target and /steer_info).
 hardware_bridge:
@@ -9,6 +9,12 @@ hardware_bridge:
     wheelbase: 0.260          # axle to axle, metres
     wheel_radius: 0.035       # 70 mm wheel, metres
     max_steer: 0.3316         # 19 deg: smallest measured lock (20 deg) minus 1 deg margin
+    # Per-side lock, positive magnitudes in radians.  Leave unset to use
+    # max_steer.  The linkage is weaker on the right (it flattens to ~5:1 near
+    # the stop), so the right side may need a smaller limit if full right lock
+    # stalls under load.  Set these after measuring the right arc on the floor.
+    # max_steer_left: 0.3316
+    # max_steer_right: 0.3316
     max_wheel_rad_s: 2.86      # clamp; set to the real speed at full PWM
     odom_scale: 0.865         # actual 0.91/0.775 m vs odom 1.040/0.906 m at 0.09 m/s (0.875, 0.855)
 
