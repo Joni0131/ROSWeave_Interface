@@ -22,20 +22,12 @@ RUN apt update \
 # Obtain the Nav2 dependencies to build development or distribution workspace against
 WORKDIR /root/uros_ws
 RUN mkdir -p ~/uros_ws/src
-ARG VERSION_TAG=latest
-RUN if [ "${ROS_DISTRO}" = "rolling" ]; then \
-        git clone https://github.com/ros-planning/navigation2.git --branch main ./src/navigation2 && \
-        vcs import ./src/ < ./src/navigation2/tools/underlay.repos; \
-    elif [ "${VERSION_TAG}" = "latest" ]; then \
-        git clone https://github.com/ros-planning/navigation2.git --branch ${ROS_DISTRO} ./src/navigation2; \
-    else \
-        git clone https://github.com/ros-planning/navigation2.git --branch ${VERSION_TAG} ./src/navigation2; \
-    fi
 
+# rosdep needs its sources initialised for the later dependency install; the
+# navigation2 source clone used to live here, but the distribution packages
+# (ros-jazzy-navigation2 below) already provide Nav2, so cloning and building
+# it again only doubled the image build time.
 RUN rm -f /etc/ros/rosdep/sources.list.d/20-default.list && rosdep init
-RUN apt update && apt upgrade -y \
-    && rosdep update \
-    && rosdep install -y --ignore-src --from-paths src -r --skip-keys "slam_toolbox turtlebot3_gazebo"
 
 # Get Gazebo Simulator
 RUN apt-get update \
@@ -47,9 +39,11 @@ RUN apt-get update \
 
 # install getting started tools
 
-RUN apt install -y --no-install-recommends --no-install-suggests --allow-unauthenticated \
+RUN apt install -y --no-install-recommends --no-install-suggests \
     ros-${ROS_DISTRO}-nav2-bringup \
     ros-${ROS_DISTRO}-navigation2 \
+    ros-${ROS_DISTRO}-robot-localization \
+    ros-${ROS_DISTRO}-slam-toolbox \
     ros-${ROS_DISTRO}-turtlebot3-gazebo \
     ros-${ROS_DISTRO}-xacro \
     ros-${ROS_DISTRO}-joint-state-publisher-gui \
@@ -61,7 +55,6 @@ RUN git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro_ros_msgs ./src/m
 RUN git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro-ROS-Agent ./src/micro-ROS-Agent
 
 COPY ./microros_misc ./microros_misc
-COPY ./src/custom_interfaces ./src/custom_interfaces
 
 # Frontier exploration for Nav2: explore_lite plus its explore_lite_msgs
 # package.  map_merge lives in the same repo but needs dependencies we do not
@@ -71,7 +64,7 @@ RUN git clone https://github.com/robo-friends/m-explore-ros2.git \
     && git -C ./src/m-explore-ros2 checkout 326cf8a0b487c34246bb8f3326afbcd69576dc60 \
     && touch ./src/m-explore-ros2/map_merge/COLCON_IGNORE
 
-RUN apt update && apt upgrade -y --no-install-recommends --no-install-suggests --allow-unauthenticated\
+RUN apt update && apt upgrade -y --no-install-recommends --no-install-suggests \
     && rosdep update \
     && rosdep install -y --ignore-src --from-paths src -r
 
@@ -82,8 +75,11 @@ RUN if [ "${BUILD}" = "true" ]; then \
         . /opt/ros/${ROS_DISTRO}/setup.sh && colcon build $COLCON_BUILD_ARGS; \
     fi
 
-# support venv for python packages
-RUN apt install -y python3-venv
+# support venv for python packages (last apt use: refresh lists, install and
+# then drop them so the cached package indices do not bloat the image)
+RUN apt update \
+    && apt install -y --no-install-recommends python3-venv \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /root/nav2_ws
 
