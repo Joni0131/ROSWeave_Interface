@@ -60,10 +60,13 @@ case "$mode" in
 esac
 
 image="$image_name:$tag_name"
-running_containers="$(podman ps -q --filter "ancestor=$image")"
-if [[ -n "$running_containers" ]]; then
+# podman ps -q prints one container id per line; keep them in an array so
+# every id is passed as its own argument (unquoted string expansion would
+# collapse newlines into a single word-split list).
+readarray -t running_containers < <(podman ps -q --filter "ancestor=$image")
+if ((${#running_containers[@]})); then
     echo "Stopping existing containers using $image"
-    podman stop $running_containers >/dev/null
+    podman stop "${running_containers[@]}" >/dev/null
 fi
 
 if [[ "$force_rebuild" == true ]] && podman image exists "$image"; then
@@ -119,10 +122,12 @@ elif [[ "$mode" == "map" ]]; then
     extra_args="${extra_args} slam:=true"
 fi
 
-launch_command="ros2 launch /root/nav2_ws/launch/$launch_file"
+# Keep launch arguments as separate array elements: string-concatenating them
+# into one command line would split any argument containing spaces.
+launch_args=(ros2 launch "/root/nav2_ws/launch/$launch_file")
 if [[ -n "$extra_args" ]]; then
     read -r -a extra_launch_args <<< "$extra_args"
-    launch_command+=" ${extra_launch_args[*]}"
+    launch_args+=("${extra_launch_args[@]}")
 fi
 
 exec_args=()
@@ -130,6 +135,8 @@ if [[ -t 0 && -t 1 ]]; then
     exec_args+=(--interactive --tty)
 fi
 # Do not use exec here: the EXIT trap must still run so the detached agent
-# container is stopped when the launch process ends.
+# container is stopped when the launch process ends. The trailing `_` becomes
+# $0 for `bash -lc`; the launch arguments arrive as "$@".
 podman exec "${exec_args[@]}" "$container_id" bash -lc \
-    "source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && $launch_command"
+    'source /opt/ros/jazzy/setup.bash && source /root/uros_ws/install/setup.bash && "$@"' \
+    _ "${launch_args[@]}"
