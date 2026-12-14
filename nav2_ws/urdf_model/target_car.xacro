@@ -100,6 +100,10 @@
   <xacro:property name="imu_x" value="0.0"/>
   <xacro:property name="imu_y" value="0.0"/>
   <xacro:property name="imu_z" value="0.0"/>
+  <!-- Mounting rotation of the GY-9250 relative to the body axes. The EKF
+       aligns /imu/data gyro samples through this joint, so a wrong value
+       rotates the measured yaw rate into the wrong axis. -->
+  <xacro:property name="imu_rpy" value="0 0 0"/>
 
   <!-- ===================== derived frame offsets ===================== -->
   <xacro:property name="n10_x"       value="${n10_x_from_rear_axle - wheelbase/2}"/>
@@ -289,7 +293,7 @@
       <child link="${prefix}imu_link"/>
       <!-- rpy: set to the measured mounting rotation (see the IMU mount
            properties above). Default 0 assumes body-aligned sensor axes. -->
-      <origin xyz="${imu_x} ${imu_y} ${imu_z}" rpy="0 0 0"/>
+      <origin xyz="${imu_x} ${imu_y} ${imu_z}" rpy="${imu_rpy}"/>
     </joint>
 
     <!-- A wheel: cylinder with its axis along the link's y axis. -->

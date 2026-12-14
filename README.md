@@ -123,7 +123,7 @@ The firmware config needs two `Servo` components and must use agent port
 | `drive` | `SG90_360` | `rear_left_wheel_joint` | `/drive_target`, `/drive_info` |
 
 Geometry and servo signs are in `nav2_ws/config/hardware_bridge.yaml`; they
-must match `urdf_modle/target_car.xacro`. If a servo is mounted mirrored, flip
+must match `urdf_model/target_car.xacro`. If a servo is mounted mirrored, flip
 `steer_sign` or `drive_sign`; if the steering is off-centre, adjust
 `steer_center`; if the linkage is not 1:1, adjust `steer_ratio`.
 

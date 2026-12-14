@@ -74,7 +74,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'model',
-            default_value='/root/nav2_ws/urdf_modle/target_car.xacro',
+            default_value='/root/nav2_ws/urdf_model/target_car.xacro',
             description='Absolute path to the Xacro model',
         ),
         DeclareLaunchArgument(

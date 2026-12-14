@@ -16,7 +16,7 @@ def generate_launch_description():
     map_path = os.path.join(demo_dir, '../maps/map.yaml')
 
     # Arguments
-    model_arg = DeclareLaunchArgument('model', default_value='/root/nav2_ws/urdf_modle/target_car.xacro')
+    model_arg = DeclareLaunchArgument('model', default_value='/root/nav2_ws/urdf_model/target_car.xacro')
     map_arg = DeclareLaunchArgument('map', default_value=map_path)
     params_arg = DeclareLaunchArgument(
         'params_file',

@@ -261,7 +261,7 @@ speed:
 ## Simulation changes
 
 The Ackermann plugin is implemented in
-`nav2_ws/urdf_modle/target_car.xacro` (the old `simple_car.xacro` is kept
+`nav2_ws/urdf_model/target_car.xacro` (the old `simple_car.xacro` is kept
 as a generic placeholder). It uses the measured geometry:
 
 ```xml
@@ -407,7 +407,7 @@ nav2_ws/src/ros_weave_description/
 ## Sensor mounts
 
 The N10 mount pose is measured and lives directly in
-`nav2_ws/urdf_modle/target_car.xacro`. For additional sensors, start with
+`nav2_ws/urdf_model/target_car.xacro`. For additional sensors, start with
 placeholder poses; do not hardcode them in the URDF.
 
 - Every sensor gets its own frame/link (`sonar_front_link`, `sonar_left_link`,
@@ -552,7 +552,7 @@ capability design for later.
   `sensor_msgs/Imu` on `<name>_info` plus `sensor_msgs/MagneticField` on
   `<name>_mag`, with real diagonal covariances and
   `orientation_covariance[0] = -1` (no on-device fusion). The interface side:
-  - `nav2_ws/urdf_modle/target_car.xacro` adds a fixed `imu_link` to
+  - `nav2_ws/urdf_model/target_car.xacro` adds a fixed `imu_link` to
     `base_link` (mount pose is a placeholder until measured; the joint rpy
     must match the physical mounting because the EKF aligns the sensor
     through this TF).
@@ -769,7 +769,7 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
    without MTU/buffer problems? 720 bins at 10 Hz is the default assumption;
    360 bins at 5-10 Hz is the safe fallback.
 4. **Measured geometry:** resolved; the values are encoded in
-   `nav2_ws/urdf_modle/target_car.xacro`.
+   `nav2_ws/urdf_model/target_car.xacro`.
 5. **Open-loop calibration:** measured linear speed at full drive command
    and the real wheel radius, so `maxSpeed` and `odom_scale` can be set.
 6. **Model source:** should the interface generate the URDF from the config
@@ -846,14 +846,14 @@ Repo tags: `[I]` = ROSWeave_Interface, `[F]` = ROSWeave firmware.
   and joint names.
 - `nav2_ws/config/explore_lite.yaml` - frontier exploration tuning for this
   car.
-- `nav2_ws/urdf_modle/target_car.xacro` - measured robot model, used as the
+- `nav2_ws/urdf_model/target_car.xacro` - measured robot model, used as the
   default by the preview, simulation, and demo launches.
 - `nav2_ws/config/nav2_ackermann.yaml` - Ackermann-tuned Nav2 parameters used
   by the demo, plus the `slam_toolbox` section used when `slam:=true`.
 - `nav2_ws/config/navigate_to_pose_ackermann.xml` - behavior tree for the demo;
   `BackUp` instead of `Spin` recovery and no `WouldA*RecoveryHelp` gating, so
   `Start occupied` failures also trigger recovery.
-- `nav2_ws/urdf_modle/simple_car.xacro` / `.sdf` - old generic placeholder,
+- `nav2_ws/urdf_model/simple_car.xacro` / `.sdf` - old generic placeholder,
   kept for reference.
 - `nav2_ws/odom_tf_publisher.py` - `/odom` -> TF.
 - `nav2_ws/publish_initial_pose.py` - default AMCL pose.
