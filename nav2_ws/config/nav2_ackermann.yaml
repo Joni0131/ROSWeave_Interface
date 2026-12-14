@@ -75,6 +75,11 @@ controller_server:
   ros__parameters:
     controller_frequency: 20.0
     costmap_update_timeout: 0.30
+    # The controller's speed feedback topic. hardware_launch.py rewrites this
+    # to /odometry/filtered when imu:=true, but RewrittenYaml silently ignores
+    # rewrites of keys missing from the source file, so the key must exist
+    # here for that rewrite to take effect.
+    odom_topic: /odom
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.5
     min_theta_velocity_threshold: 0.001

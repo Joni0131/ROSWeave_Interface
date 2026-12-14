@@ -51,12 +51,20 @@ def generate_launch_description():
     # With imu:=true the robot_localization EKF owns odom -> base_footprint
     # and publishes the fused pose on /odometry/filtered; Nav2 and the
     # velocity smoother must consume that instead of the bridge's raw /odom.
+    # Normalize like slam_bool/imu_bool so `imu:=True` also works.
     nav2_odom_topic = PythonExpression([
-        "'/odometry/filtered' if '", imu, "' in ('true', '1') else 'odom'",
+        "'/odometry/filtered' if '", imu, "'.strip().lower() in ('true', '1') else 'odom'",
     ])
 
     # The real car tops out near 0.09 m/s.  Override the speed limit only for
     # the hardware launch; the shared sim config keeps its faster demo values.
+    # CLOSED_LOOP makes the smoother verify the ACTUAL speed from odometry
+    # instead of trusting the command stream.  NOTE: RewrittenYaml can only
+    # rewrite scalar values (its convert() turns '0.09' into a float but
+    # leaves '[0.09, 0.0, 1.1]' as a string, which the parameter server then
+    # rejects against the double_array declaration), so the velocity limits
+    # stay as YAML arrays; the controller's vx_max/vx_min rewrites above are
+    # what actually cap the speed at 0.09 m/s.
     nav2_params = RewrittenYaml(
         source_file=params_file,
         param_rewrites={
@@ -65,6 +73,7 @@ def generate_launch_description():
             'controller_server.ros__parameters.odom_topic': nav2_odom_topic,
             'bt_navigator.ros__parameters.odom_topic': nav2_odom_topic,
             'velocity_smoother.ros__parameters.odom_topic': nav2_odom_topic,
+            'velocity_smoother.ros__parameters.feedback': 'CLOSED_LOOP',
         },
         convert_types=True,
     )
@@ -92,7 +101,7 @@ def generate_launch_description():
             '--params-file', bridge_params,
             '-p', ['use_sim_time:=', use_sim_time],
             '-p', ['publish_tf:=', PythonExpression([
-                "'false' if '", imu, "' in ('true', '1') else 'true'",
+                "'false' if '", imu, "'.strip().lower() in ('true', '1') else 'true'",
             ])],
         ],
         output='screen',
@@ -166,7 +175,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'model',
-            default_value='/root/nav2_ws/urdf_modle/target_car.xacro',
+            default_value='/root/nav2_ws/urdf_model/target_car.xacro',
             description='Absolute path to the robot Xacro file',
         ),
         DeclareLaunchArgument(
